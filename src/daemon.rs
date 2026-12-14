@@ -11,9 +11,10 @@ use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use nix::sys::signal::{SigSet, Signal};
 use nix::sys::signalfd::{SfdFlags, SignalFd};
+use std::io;
 use std::os::fd::AsFd;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 const RETRY_MIN: Duration = Duration::from_millis(500);
 const RETRY_MAX: Duration = Duration::from_secs(5);
@@ -46,19 +47,30 @@ fn drain(fd: &SignalFd) -> Signals {
     s
 }
 
+#[derive(PartialEq)]
+enum Reload {
+    Failed,
+    Done,
+    DeviceChanged,
+}
+
 /// Re-read the config on SIGHUP. A broken file keeps the running config.
-fn reload(path: &Path, cfg: &mut Config, actions: &mut Actions) -> bool {
+fn reload(path: &Path, cfg: &mut Config, actions: &mut Actions) -> Reload {
     match config::load(path) {
         Ok(new) => {
             let device_changed = new.device != cfg.device;
             *cfg = new;
             actions.clear();
             eprintln!("touchrail: reloaded {}", path.display());
-            device_changed
+            if device_changed {
+                Reload::DeviceChanged
+            } else {
+                Reload::Done
+            }
         }
         Err(e) => {
             eprintln!("touchrail: reload failed, keeping the previous config: {e}");
-            false
+            Reload::Failed
         }
     }
 }
@@ -133,7 +145,7 @@ struct Session {
     virt: VirtualDevice,
     mirror: Mirror,
     gesture: Gesture,
-    start: Instant,
+    start: SystemTime,
     debug: bool,
 }
 
@@ -162,10 +174,12 @@ fn serve(
         gesture: Gesture::new(cfg),
         pad,
         virt,
-        start: Instant::now(),
+        start: SystemTime::now(),
         debug,
     };
-    s.resync().map_err(|e| format!("cannot read {name}: {e}"))?;
+    if let Err(Some(e)) = s.resync() {
+        return Err(s.fail(&name, e));
+    }
 
     loop {
         actions.pump(&cfg.zones);
@@ -188,15 +202,20 @@ fn serve(
                 return Ok(Exit::Quit);
             }
             if sig.reload {
-                if reload(path, cfg, actions) {
-                    s.shutdown();
-                    return Ok(Exit::Reconnect);
+                match reload(path, cfg, actions) {
+                    Reload::Failed => {}
+                    Reload::DeviceChanged => {
+                        s.shutdown();
+                        return Ok(Exit::Reconnect);
+                    }
+                    Reload::Done => {
+                        // Zone indexes may have changed: no gesture survives a reload.
+                        s.gesture = Gesture::new(cfg);
+                        s.gesture.pass_through();
+                        let evs = s.mirror.frame(None, None);
+                        s.emit(&evs).map_err(|e| s.fail(&name, e))?;
+                    }
                 }
-                // Zone indexes may have changed: no gesture survives a reload.
-                s.gesture = Gesture::new(cfg);
-                s.gesture.pass_through();
-                let evs = s.mirror.frame(None, None);
-                s.emit(&evs);
             }
         }
         if !pad_ready {
@@ -215,46 +234,59 @@ fn serve(
             }
         };
         for ev in events {
-            match s.mirror.feed(ev) {
-                Fed::Partial => {}
-                Fed::Frame => s.frame(cfg, actions),
-                Fed::Resync => {
-                    if let Err(e) = s.resync() {
-                        eprintln!("touchrail: resync failed: {e}");
-                    }
-                }
+            let step = match s.mirror.feed(ev) {
+                Fed::Partial => Ok(()),
+                Fed::Frame => s.frame(cfg, actions, ev.timestamp()),
+                // The rest of this batch is older than the state just read: drop it.
+                Fed::Resync => s.resync().and(Err(None)),
+            };
+            match step {
+                Ok(()) => {}
+                Err(None) => break,
+                Err(Some(e)) => return Err(s.fail(&name, e)),
             }
         }
     }
 }
 
+/// `Err(None)`: stop reading the current batch. `Err(Some(e))`: give the touchpad up.
+type Step = Result<(), Option<io::Error>>;
+
 impl Session {
-    fn emit(&mut self, events: &[evdev::InputEvent]) {
+    fn emit(&mut self, events: &[evdev::InputEvent]) -> io::Result<()> {
         if events.is_empty() {
-            return;
+            return Ok(());
         }
-        if let Err(e) = self.virt.emit(events) {
-            eprintln!("touchrail: writing to the virtual touchpad: {e}");
-        }
+        self.virt.emit(events)
+    }
+
+    /// Release the touchpad after an I/O error, so it is never left grabbed and dead; the
+    /// main loop then looks for it again.
+    fn fail(&mut self, name: &str, e: io::Error) -> String {
+        self.shutdown();
+        format!("{name}: {e}")
     }
 
     /// Take the pad's state from the kernel and give every finger on it to the desktop.
-    fn resync(&mut self) -> std::io::Result<()> {
+    fn resync(&mut self) -> Step {
         let (state, cur) = self.pad.read_state()?;
         self.mirror.resync(state, cur);
         self.gesture.pass_through();
         let evs = self.mirror.frame(None, None);
-        self.emit(&evs);
-        Ok(())
+        Ok(self.emit(&evs)?)
     }
 
-    fn frame(&mut self, cfg: &Config, actions: &mut Actions) {
+    fn frame(&mut self, cfg: &Config, actions: &mut Actions, at: SystemTime) -> Step {
         let real = self.mirror.real();
         let touches = gesture::touches(real, self.pad.x, self.pad.y);
         let button = [KeyCode::BTN_LEFT, KeyCode::BTN_RIGHT, KeyCode::BTN_MIDDLE]
             .iter()
             .any(|k| real.keys.get(&k.0) == Some(&1));
-        let now = self.start.elapsed().as_millis() as u64;
+        // Event time, not processing time: frames read in one batch keep their spacing.
+        let now = at
+            .duration_since(self.start)
+            .unwrap_or_default()
+            .as_millis() as u64;
         let before = self.gesture.phase();
         let out = self.gesture.frame(&touches, button, now);
 
@@ -278,17 +310,18 @@ impl Session {
                 }
                 Effect::Tap { slot } => {
                     let evs = self.mirror.frame(None, Some(slot));
-                    self.emit(&evs);
+                    self.emit(&evs)?;
                 }
             }
         }
         let evs = self.mirror.frame(out.hidden, None);
-        self.emit(&evs);
+        self.emit(&evs)?;
         actions.pump(&cfg.zones);
 
         if self.debug && (!touches.is_empty() || before != self.gesture.phase()) {
             self.print_frame(cfg, now, &touches);
         }
+        Ok(())
     }
 
     fn print_frame(&self, cfg: &Config, now: u64, touches: &[gesture::Touch]) {
@@ -316,7 +349,8 @@ impl Session {
     /// Lift every virtual finger before the virtual device goes away.
     fn shutdown(&mut self) {
         let evs = self.mirror.release();
-        self.emit(&evs);
+        // Best effort: the virtual pad may be what failed, and it goes away right after.
+        let _ = self.emit(&evs);
         let _ = self.pad.dev.ungrab();
     }
 }
