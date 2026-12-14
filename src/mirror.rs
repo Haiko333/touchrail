@@ -248,6 +248,11 @@ impl Mirror {
                 (None, Some(_)) => evs.push(abs_ev(Abs::ABS_MT_TRACKING_ID.0, -1)),
                 (Some(id), old) => {
                     let fresh = old != Some(id);
+                    if fresh && old.is_some() {
+                        // Another contact took the slot: end the old one first, or
+                        // libinput would merge the two fingers into one.
+                        evs.push(abs_ev(Abs::ABS_MT_TRACKING_ID.0, -1));
+                    }
                     if fresh {
                         evs.push(abs_ev(Abs::ABS_MT_TRACKING_ID.0, id));
                     }
@@ -442,6 +447,25 @@ pub(crate) mod tests {
         assert!(has(&tap, ID, 7) && has(&tap, X, 100) && has(&tap, TOUCH, 1));
         let lift = m.frame(None, None);
         assert!(has(&lift, ID, -1) && has(&lift, TOUCH, 0) && has(&lift, FINGER, 0));
+    }
+
+    #[test]
+    fn new_contact_in_a_busy_slot_ends_the_old_one_first() {
+        let mut m = pad();
+        feed(&mut m, &finger_down(0, 7, 100, 200));
+        m.frame(None, None);
+        // Lift and new touch in the same slot within one frame.
+        feed(&mut m, &[abs(ID, -1), abs(ID, 8), abs(X, 500)]);
+        let out = tuples(&m.frame(None, None));
+        let lift = out
+            .iter()
+            .position(|e| e.1 == ID && e.2 == -1)
+            .expect("old lifted");
+        let new = out
+            .iter()
+            .position(|e| e.1 == ID && e.2 == 8)
+            .expect("new started");
+        assert!(lift < new);
     }
 
     #[test]

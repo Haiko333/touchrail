@@ -27,6 +27,8 @@ const ACCEL_MAX: f64 = 3.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Touch {
     pub slot: usize,
+    /// Tracking id: tells a new contact from the one that held the same slot before.
+    pub id: i32,
     /// Position in percent of the pad's width and height.
     pub x: f64,
     pub y: f64,
@@ -38,6 +40,7 @@ pub enum Phase {
     Idle,
     Pending {
         slot: usize,
+        id: i32,
         zone: usize,
         x0: f64,
         y0: f64,
@@ -45,6 +48,7 @@ pub enum Phase {
     },
     Active {
         slot: usize,
+        id: i32,
         zone: usize,
         x0: f64,
         y0: f64,
@@ -115,10 +119,10 @@ pub fn touches(state: &State, x: (i32, i32), y: (i32, i32)) -> Vec<Touch> {
         .slots
         .iter()
         .enumerate()
-        .filter(|(_, s)| s.id.is_some())
         .filter_map(|(slot, s)| {
             Some(Touch {
                 slot,
+                id: s.id?,
                 x: pct(s.axis(Abs::ABS_MT_POSITION_X)?, x),
                 y: pct(s.axis(Abs::ABS_MT_POSITION_Y)?, y),
                 palm: s.axis(Abs::ABS_MT_TOOL_TYPE) == Some(MT_TOOL_PALM),
@@ -202,6 +206,7 @@ impl Gesture {
                         out.hidden = Some(t.slot);
                         Phase::Pending {
                             slot: t.slot,
+                            id: t.id,
                             zone,
                             x0: t.x,
                             y0: t.y,
@@ -214,11 +219,12 @@ impl Gesture {
             },
             Phase::Pending {
                 slot,
+                id,
                 zone,
                 x0,
                 y0,
                 t0,
-            } => match self.own_touch(touches, slot, button) {
+            } => match self.own_touch(touches, slot, id, button) {
                 Err(phase) => {
                     if phase == Phase::Idle && now_ms.saturating_sub(t0) <= TAP_MAX_MS {
                         out.effects.push(if self.zones[zone].has_tap {
@@ -255,6 +261,7 @@ impl Gesture {
                         }
                         Phase::Active {
                             slot,
+                            id,
                             zone,
                             x0,
                             y0,
@@ -268,11 +275,12 @@ impl Gesture {
             },
             Phase::Active {
                 slot,
+                id,
                 zone,
                 x0,
                 y0,
                 mut slide,
-            } => match self.own_touch(touches, slot, button) {
+            } => match self.own_touch(touches, slot, id, button) {
                 Err(phase) => phase,
                 Ok(t) => {
                     let z = &self.zones[zone];
@@ -290,6 +298,7 @@ impl Gesture {
                     out.hidden = Some(slot);
                     Phase::Active {
                         slot,
+                        id,
                         zone,
                         x0,
                         y0,
@@ -331,11 +340,12 @@ impl Gesture {
         &self,
         touches: &'a [Touch],
         slot: usize,
+        id: i32,
         button: bool,
     ) -> Result<&'a Touch, Phase> {
         match touches {
             [] => Err(Phase::Idle),
-            [t] if t.slot == slot && !button && !t.palm => Ok(t),
+            [t] if t.slot == slot && t.id == id && !button && !t.palm => Ok(t),
             _ => Err(Phase::Passthrough),
         }
     }
@@ -369,6 +379,7 @@ cmd_down = "left"
 
     fn t(x: f64, y: f64) -> Touch {
         Touch {
+            id: 1,
             slot: 0,
             x,
             y,
@@ -436,6 +447,19 @@ cmd_down = "left"
         assert_eq!(g.frame(&[t(4.0, 50.0)], false, 10), Output::default());
         assert_eq!(g.frame(&[], false, 20), Output::default());
         assert_eq!(g.phase(), Phase::Idle);
+    }
+
+    #[test]
+    fn new_finger_in_the_same_slot_is_not_the_held_one() {
+        let mut g = gesture();
+        g.frame(&[t(4.0, 50.0)], false, 0);
+        let other = Touch {
+            id: 2,
+            ..t(4.0, 45.0)
+        };
+        let out = g.frame(&[other], false, 10);
+        assert_eq!((out.hidden, out.effects.len()), (None, 0));
+        assert_eq!(g.phase(), Phase::Passthrough);
     }
 
     #[test]
@@ -620,6 +644,7 @@ cmd_down = "left"
         assert_eq!(
             ts,
             vec![Touch {
+                id: 1,
                 slot: 0,
                 x: 25.0,
                 y: 50.0,
