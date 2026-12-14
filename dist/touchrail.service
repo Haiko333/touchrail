@@ -8,6 +8,7 @@ After=graphical-session.target
 ExecStart=/usr/bin/touchrail
 Restart=on-failure
 RestartSec=2
+ExecReload=/bin/kill -HUP $MAINPID
 
 [Install]
 WantedBy=graphical-session.target

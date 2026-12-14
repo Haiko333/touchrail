@@ -2,9 +2,10 @@
 # All distances are percentages of the touchpad surface:
 # of its width for left/right zones and horizontal moves,
 # of its height for top/bottom zones and vertical moves.
+# Apply changes with: systemctl --user reload touchrail
 
 # Touchpad to use: a /dev/input path, or a substring of the device name.
-# Leave unset to auto-detect the first touchpad.
+# Leave unset to auto-detect the first touchpad (`touchrail devices` lists them).
 # device = "/dev/input/by-path/platform-AMDI0010:02-event-mouse"
 
 # Distance the finger must travel along the edge before the zone takes over.
@@ -15,20 +16,42 @@ threshold_percent = 3.0
 # so clicking in a corner and resting a palm there keep working.
 dead_corner_percent = 10.0
 
-# One [[zone]] per edge. edge = "left" | "right" | "top" | "bottom".
-# On left/right edges, moving up runs cmd_up. On top/bottom edges, moving right runs cmd_up.
-# Commands run with `sh -c`, once per step_distance_percent travelled.
+# One [[zone]] per edge:
+#   edge                  "left" | "right" | "top" | "bottom"
+#   mode                  "slider" (default): a command per step_distance travelled
+#                         "swipe": one command once the finger travels step_distance
+#   width_percent         how far the zone reaches into the pad
+#   step_distance_percent distance per step (slider) or to trigger (swipe)
+#   acceleration          sliders only, 0 (default) to 10: fast slides make more steps
+#   cmd_up / cmd_down     up on left/right edges, right on top/bottom edges
+#   cmd_tap               optional: a short tap runs it instead of clicking
+#
+# Commands run with `sh -c`, one at a time per zone. Steps made while a command runs
+# are merged: the next run gets their count in $TOUCHRAIL_STEPS. A command that does
+# not mention TOUCHRAIL_STEPS simply runs once per step instead.
 
 [[zone]]
 edge = "left"
 width_percent = 8.0
 step_distance_percent = 4.0
-cmd_up = "wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+"
-cmd_down = "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"
+cmd_up = "wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ $((5 * TOUCHRAIL_STEPS))%+"
+cmd_down = "wpctl set-volume @DEFAULT_AUDIO_SINK@ $((5 * TOUCHRAIL_STEPS))%-"
+# cmd_tap = "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
 
 [[zone]]
 edge = "right"
 width_percent = 8.0
 step_distance_percent = 4.0
-cmd_up = "brightnessctl -q set 5%+"
-cmd_down = "brightnessctl -q --min-value=1% set 5%-"
+cmd_up = "brightnessctl -q set $((5 * TOUCHRAIL_STEPS))%+"
+cmd_down = "brightnessctl -q --min-value=1% set $((5 * TOUCHRAIL_STEPS))%-"
+
+# Media keys on the top edge: swipe right for the next track, left for the previous.
+# Keep zones off the bottom edge on clickpads: it is where you press to click.
+# [[zone]]
+# edge = "top"
+# mode = "swipe"
+# width_percent = 6.0
+# step_distance_percent = 15.0
+# cmd_up = "playerctl next"
+# cmd_down = "playerctl previous"
+# cmd_tap = "playerctl play-pause"
