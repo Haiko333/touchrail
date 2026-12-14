@@ -1,0 +1,34 @@
+# edgepad configuration
+# All distances are percentages of the touchpad surface:
+# of its width for left/right zones and horizontal moves,
+# of its height for top/bottom zones and vertical moves.
+
+# Touchpad to use: a /dev/input path, or a substring of the device name.
+# Leave unset to auto-detect the first touchpad.
+# device = "/dev/input/by-path/platform-AMDI0010:02-event-mouse"
+
+# Distance the finger must travel along the edge before the zone takes over.
+# Shorter moves, other directions and taps go to the desktop as usual.
+threshold_percent = 3.0
+
+# No zone starts in the first and last N % of its edge (the pad's corners),
+# so clicking in a corner and resting a palm there keep working.
+dead_corner_percent = 10.0
+
+# One [[zone]] per edge. edge = "left" | "right" | "top" | "bottom".
+# On left/right edges, moving up runs cmd_up. On top/bottom edges, moving right runs cmd_up.
+# Commands run with `sh -c`, once per step_distance_percent travelled.
+
+[[zone]]
+edge = "left"
+width_percent = 8.0
+step_distance_percent = 4.0
+cmd_up = "wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+"
+cmd_down = "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"
+
+[[zone]]
+edge = "right"
+width_percent = 8.0
+step_distance_percent = 4.0
+cmd_up = "brightnessctl -q set 5%+"
+cmd_down = "brightnessctl -q --min-value=1% set 5%-"
