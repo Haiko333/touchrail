@@ -1,0 +1,19 @@
+_apply() {
+  modprobe uinput 2>/dev/null
+  udevadm control --reload
+  udevadm trigger --subsystem-match=input --subsystem-match=misc --action=change
+}
+
+post_install() {
+  _apply
+  cat <<'MSG'
+==> edgepad: enable it for your user (no root needed):
+      systemctl --user enable --now edgepad
+    A default config is written to ~/.config/edgepad/config.toml on first run.
+    Calibrate with: systemctl --user stop edgepad && edgepad --debug
+MSG
+}
+
+post_upgrade() {
+  _apply
+}

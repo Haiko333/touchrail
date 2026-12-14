@@ -1,0 +1,21 @@
+pkgbase = edgepad-git
+	pkgdesc = Turn the edges of a touchpad into volume, brightness or any-command sliders
+	pkgver = 0.1.0.r0.g0000000
+	pkgrel = 1
+	url = https://github.com/Haiko333/edgepad
+	install = edgepad.install
+	arch = x86_64
+	arch = aarch64
+	license = MIT
+	makedepends = cargo
+	makedepends = git
+	depends = gcc-libs
+	depends = glibc
+	optdepends = wireplumber: default volume commands (wpctl)
+	optdepends = brightnessctl: default brightness commands
+	provides = edgepad
+	conflicts = edgepad
+	source = edgepad::git+https://github.com/Haiko333/edgepad.git
+	sha256sums = SKIP
+
+pkgname = edgepad-git
