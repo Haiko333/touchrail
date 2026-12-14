@@ -1,0 +1,13 @@
+[Unit]
+Description=Touchpad edge sliders (edgepad)
+Documentation=https://github.com/Haiko333/edgepad
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/edgepad
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target
