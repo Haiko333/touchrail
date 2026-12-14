@@ -18,6 +18,7 @@ use tiny_http::{Header, Method, Request, Response, Server};
 const PAGE: &str = include_str!("index.html");
 const FONT: &[u8] = include_bytes!("font.woff2");
 const MAX_BODY: u64 = 256 * 1024;
+const TOKEN_SLOT: &str = "__TOUCHRAIL_TOKEN__";
 /// The page pings every 2 s; without a ping for this long, it was closed.
 const IDLE: Duration = Duration::from_secs(12);
 /// Time to open the page in the first place.
@@ -50,17 +51,13 @@ struct Guard {
 }
 
 impl Guard {
+    // Only 127.0.0.1: "localhost" may resolve to ::1, where another program could listen.
     fn host_ok(&self, host: Option<&str>) -> bool {
-        host.is_some_and(|h| {
-            h == format!("127.0.0.1:{}", self.port) || h == format!("localhost:{}", self.port)
-        })
+        host.is_some_and(|h| h == format!("127.0.0.1:{}", self.port))
     }
 
     fn origin_ok(&self, origin: Option<&str>) -> bool {
-        origin.is_none_or(|o| {
-            o == format!("http://127.0.0.1:{}", self.port)
-                || o == format!("http://localhost:{}", self.port)
-        })
+        origin.is_none_or(|o| o == format!("http://127.0.0.1:{}", self.port))
     }
 
     fn token_ok(&self, given: Option<&str>) -> bool {
@@ -130,14 +127,20 @@ fn actions_json(env: &Env) -> Value {
 }
 
 fn state(path: &Path, env: &Env) -> Value {
-    let (cfg, error) = match config::load_or_create(path) {
+    // Looking must not write anything: without a file, show the defaults; Apply creates it.
+    let loaded = if path.exists() {
+        config::load(path)
+    } else {
+        Config::parse(config::DEFAULT_CONFIG)
+    };
+    let (cfg, error) = match loaded {
         Ok(cfg) => (Some(cfg), None),
         Err(e) => (None, Some(e)),
     };
     let pad = cfg
         .as_ref()
         .and_then(|c| crate::device::find(c.device.as_deref()).ok().flatten())
-        .map(|p| json!({ "name": p.name, "path": p.path }));
+        .map(|p| json!({ "name": p.name }));
     json!({
         "path": path,
         "config": cfg,
@@ -205,7 +208,13 @@ pub fn run(path: &Path) -> Result<(), String> {
         port,
         token: token()?,
     };
-    let url = format!("http://127.0.0.1:{port}/?t={}", guard.token);
+    // Command lines are readable by every user in /proc, so the opened link only carries a
+    // one-time code. Its first use swaps it for the real token, placed in the page.
+    let mut nonce = Some(token()?);
+    let url = format!(
+        "http://127.0.0.1:{port}/?n={}",
+        nonce.as_deref().unwrap_or_default()
+    );
     println!("touchrail config: {url}");
     println!("It stops when you close the page (or press Ctrl+C).");
     let _ = crate::action::command("xdg-open")
@@ -240,18 +249,17 @@ pub fn run(path: &Path) -> Result<(), String> {
         let (route, query) = url.split_once('?').unwrap_or((&url, ""));
         let method = req.method().clone();
         if method == Method::Get && route == "/" {
-            let given = query.split('&').find_map(|kv| kv.strip_prefix("t="));
-            if guard.token_ok(given) {
+            let given = query.split('&').find_map(|kv| kv.strip_prefix("n="));
+            let fresh = matches!((given, &nonce), (Some(g), Some(n)) if same(g, n));
+            // The page itself holds nothing secret; only the first visit gets the token.
+            let page = if fresh {
+                nonce = None;
                 last_ping = Some(Instant::now());
-                respond(req, 200, "text/html; charset=utf-8", PAGE);
+                PAGE.replace(TOKEN_SLOT, &guard.token)
             } else {
-                respond(
-                    req,
-                    403,
-                    "text/plain",
-                    "open the link printed by `touchrail config`",
-                );
-            }
+                PAGE.replace(TOKEN_SLOT, "")
+            };
+            respond(req, 200, "text/html; charset=utf-8", page);
             continue;
         }
         if method == Method::Get && route == "/font.woff2" {
@@ -312,7 +320,11 @@ mod tests {
     #[test]
     fn only_this_machine_under_its_own_address() {
         let g = guard();
-        assert!(g.host_ok(Some("127.0.0.1:4242")) && g.host_ok(Some("localhost:4242")));
+        assert!(g.host_ok(Some("127.0.0.1:4242")));
+        assert!(
+            !g.host_ok(Some("localhost:4242")),
+            "may be ::1, another listener"
+        );
         assert!(!g.host_ok(Some("evil.example:4242")), "DNS rebinding");
         assert!(!g.host_ok(Some("127.0.0.1:80")) && !g.host_ok(None));
     }
@@ -330,6 +342,11 @@ mod tests {
         let g = guard();
         assert!(g.token_ok(Some("a1b2")));
         assert!(!g.token_ok(Some("a1b3")) && !g.token_ok(Some("a1b")) && !g.token_ok(None));
+    }
+
+    #[test]
+    fn the_page_has_one_slot_for_the_token() {
+        assert_eq!(PAGE.matches(TOKEN_SLOT).count(), 1);
     }
 
     #[test]

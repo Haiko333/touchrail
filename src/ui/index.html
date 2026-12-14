@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="touchrail-token" content="__TOUCHRAIL_TOKEN__">
 <title>touchrail config</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='7' width='26' height='18' rx='5' fill='none' stroke='%23333' stroke-width='3'/%3E%3Crect x='6' y='10' width='4' height='12' rx='1.5' fill='%23e5532d'/%3E%3C/svg%3E">
 <script>try{var t=localStorage.getItem('touchrail-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
@@ -192,7 +193,8 @@ const CORNERS = ["top-left", "top-right", "bottom-left", "bottom-right"];
 const CAP = s => s.charAt(0).toUpperCase() + s.slice(1).replace("-", " ");
 const PAD = { x: 220, y: 86, w: 460, h: 300 };
 
-let token = new URLSearchParams(location.search).get("t");
+// The server puts the token in the first page it serves; a reload uses the stored copy.
+let token = document.querySelector('meta[name="touchrail-token"]').content;
 try { if (token) sessionStorage.setItem("touchrail-token", token); else token = sessionStorage.getItem("touchrail-token"); } catch (e) {}
 if (location.search) history.replaceState(null, "", "/");
 

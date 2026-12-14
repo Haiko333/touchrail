@@ -4,6 +4,8 @@
 use crate::config::Config;
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
+use std::io::Write;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use toml_edit::{DocumentMut, Item, Table, Value};
 
@@ -91,54 +93,60 @@ fn merge_array(doc: &mut DocumentMut, fresh: &DocumentMut, name: &str) {
 }
 
 /// Validate `cfg`, merge it into the file at `path` and replace the file atomically.
+///
+/// A symlinked config is written through (its target is replaced, the link stays), the
+/// file keeps its permissions, and the temporary file is created fresh, never followed.
 pub fn write(path: &Path, cfg: &Config) -> Result<(), String> {
     cfg.validate()?;
-    let existing = std::fs::read_to_string(path).unwrap_or_default();
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let existing = std::fs::read_to_string(&target).unwrap_or_default();
     let text = merge(&existing, cfg)?;
     // Re-read what will be saved with the daemon's own parser: never write a file it rejects.
     Config::parse(&text).map_err(|e| format!("internal error, nothing saved: {e}"))?;
-    let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+    let mode = std::fs::metadata(&target).map_or(0o600, |m| m.permissions().mode() & 0o777);
+    let dir = target.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let tmp = dir.join(format!(".config.toml.{}.tmp", std::process::id()));
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .custom_flags(nix::libc::O_NOFOLLOW)
+        .open(&tmp)
+        .and_then(|mut f| f.write_all(text.as_bytes()).and_then(|()| f.sync_all()))
+        .and_then(|()| std::fs::rename(&tmp, &target));
+    written.map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("{}: {e}", target.display())
+    })
 }
 
 /// Ask the running daemon to reload: through systemd if it is the service, else with
-/// SIGHUP to the other touchrail processes. Returns what happened, for the page.
+/// SIGHUP to the pid the daemon wrote in its lock file. Returns what happened, for the page.
 pub fn reload_daemon() -> String {
+    const DONE: &str = "Saved, touchrail reloaded.";
     let systemd = crate::action::command("systemctl")
         .args(["--user", "reload", "touchrail.service"])
         .stderr(std::process::Stdio::null())
         .status()
         .is_ok_and(|s| s.success());
     if systemd {
-        return "Saved, touchrail reloaded.".into();
+        return DONE.into();
     }
-    let me = std::process::id();
-    let mut signalled = 0;
-    for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|p| p.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        let comm = std::fs::read_to_string(entry.path().join("comm")).unwrap_or_default();
-        let cmdline = std::fs::read(entry.path().join("cmdline")).unwrap_or_default();
-        // Skip ourselves and other `touchrail config` pages: only daemons reload.
-        let is_page = cmdline.split(|b| *b == 0).any(|a| a == b"config");
-        if pid != me
-            && comm.trim() == "touchrail"
-            && !is_page
-            && kill(Pid::from_raw(pid as i32), Signal::SIGHUP).is_ok()
-        {
-            signalled += 1;
+    // The lock is held only while a daemon runs, and that daemon wrote its pid in it.
+    let pid = matches!(crate::lock(), Ok(None))
+        .then(|| crate::lock_path().ok())
+        .flatten()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|s| s.trim().parse::<i32>().ok());
+    let is_touchrail = |pid: i32| {
+        std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|c| c.trim() == "touchrail")
+    };
+    match pid {
+        Some(pid) if is_touchrail(pid) && kill(Pid::from_raw(pid), Signal::SIGHUP).is_ok() => {
+            DONE.into()
         }
-    }
-    if signalled > 0 {
-        "Saved, touchrail reloaded.".into()
-    } else {
-        "Saved. touchrail is not running: start it to use the new config.".into()
+        _ => "Saved. touchrail is not running: start it to use the new config.".into(),
     }
 }
 
@@ -232,12 +240,21 @@ tap = "mute"
         assert!(write(&path, &cfg).is_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), FILE);
         cfg.zones[0].width_percent = 10.0;
-        write(&path, &cfg).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        // A symlinked config is written through: the link stays, its target changes.
+        let link = dir.join("link.toml");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        write(&link, &cfg).unwrap();
         assert!(
-            std::fs::read_to_string(&path)
+            std::fs::symlink_metadata(&link)
                 .unwrap()
-                .contains("width_percent = 10.0")
+                .file_type()
+                .is_symlink()
         );
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("width_percent = 10.0"));
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "permissions kept");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

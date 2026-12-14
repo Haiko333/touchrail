@@ -189,6 +189,9 @@ fn is_zero(v: &f64) -> bool {
     *v == 0.0
 }
 
+/// More rails than this cannot fit on four edges in a usable way.
+const MAX_ZONES: usize = 16;
+
 /// Below this, corners would be too small to hit.
 const MIN_CORNER: f64 = 3.0;
 
@@ -243,6 +246,9 @@ impl Config {
                 return Err(format!("zone[{i}]: from_percent must be below to_percent"));
             }
             z.validate().map_err(|e| format!("zone[{i}]: {e}"))?;
+        }
+        if self.zones.len() > MAX_ZONES {
+            return Err(format!("at most {MAX_ZONES} zones"));
         }
         if !self.corners.is_empty() && self.dead_corner_percent < MIN_CORNER {
             return Err(format!(

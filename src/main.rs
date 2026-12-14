@@ -10,6 +10,7 @@ mod mirror;
 mod ui;
 
 use std::fs::File;
+use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -114,21 +115,29 @@ fn dispatch(args: &Args) -> Result<(), String> {
         }
         Cmd::Run => {
             let cfg = config::load_or_create(&path)?;
-            let _lock = lock()?.ok_or(
+            let mut lock = lock()?.ok_or(
                 "touchrail is already running (if it is the service: systemctl --user stop touchrail)",
             )?;
+            // The pid lets `touchrail config` reload exactly this daemon.
+            let _ = lock
+                .set_len(0)
+                .and_then(|()| write!(lock, "{}", std::process::id()));
             daemon::run(&path, cfg, args.debug)
         }
     }
 }
 
-/// One touchrail per user: two would fight over the grab. `None` if another holds it.
-fn lock() -> Result<Option<File>, String> {
-    // Only the private runtime dir: a shared /tmp would let others plant a symlink here.
+/// Only the private runtime dir: a shared /tmp would let others plant a symlink here.
+pub fn lock_path() -> Result<PathBuf, String> {
     let dir = std::env::var_os("XDG_RUNTIME_DIR")
         .filter(|d| !d.is_empty())
         .ok_or("XDG_RUNTIME_DIR is not set (run touchrail inside your login session)")?;
-    let path = PathBuf::from(dir).join("touchrail.lock");
+    Ok(PathBuf::from(dir).join("touchrail.lock"))
+}
+
+/// One touchrail per user: two would fight over the grab. `None` if another holds it.
+fn lock() -> Result<Option<File>, String> {
+    let path = lock_path()?;
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
