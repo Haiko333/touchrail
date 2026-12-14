@@ -3,7 +3,8 @@
 use crate::action::Actions;
 use crate::config::{self, Config, Edge};
 use crate::device::{self, Pad};
-use crate::gesture::{self, Effect, Gesture, Phase};
+use crate::exec::{self, Exec, Plan};
+use crate::gesture::{self, Effect, Gesture, Output, Phase, Target};
 use crate::mirror::{Fed, Mirror};
 use evdev::KeyCode;
 use evdev::uinput::VirtualDevice;
@@ -54,13 +55,33 @@ enum Reload {
     DeviceChanged,
 }
 
+/// The config and what it does on this machine. Both change together on reload, when
+/// the compositor's binds and installed tools are looked at again.
+pub struct Setup {
+    pub cfg: Config,
+    pub plan: Plan,
+}
+
+impl Setup {
+    pub fn new(cfg: Config) -> Setup {
+        let plan = Plan::new(&cfg, &exec::detect());
+        for (what, e) in plan.describe(&cfg) {
+            if let Exec::Unavailable(why) = e {
+                eprintln!("touchrail: {what} is unavailable: {why}");
+            }
+        }
+        Setup { cfg, plan }
+    }
+}
+
 /// Re-read the config on SIGHUP. A broken file keeps the running config.
-fn reload(path: &Path, cfg: &mut Config, actions: &mut Actions) -> Reload {
+fn reload(path: &Path, setup: &mut Setup, actions: &mut Actions) -> Reload {
     match config::load(path) {
         Ok(new) => {
-            let device_changed = new.device != cfg.device;
-            *cfg = new;
+            let device_changed = new.device != setup.cfg.device;
+            *setup = Setup::new(new);
             actions.clear();
+            actions.prepare(&setup.plan);
             eprintln!("touchrail: reloaded {}", path.display());
             if device_changed {
                 Reload::DeviceChanged
@@ -75,7 +96,7 @@ fn reload(path: &Path, cfg: &mut Config, actions: &mut Actions) -> Reload {
     }
 }
 
-pub fn run(path: &Path, mut cfg: Config, debug: bool) -> Result<(), String> {
+pub fn run(path: &Path, cfg: Config, debug: bool) -> Result<(), String> {
     let mut mask = SigSet::empty();
     for sig in [
         Signal::SIGTERM,
@@ -89,12 +110,14 @@ pub fn run(path: &Path, mut cfg: Config, debug: bool) -> Result<(), String> {
     let signals = SignalFd::with_flags(&mask, SfdFlags::SFD_NONBLOCK | SfdFlags::SFD_CLOEXEC)
         .map_err(|e| format!("signalfd: {e}"))?;
 
+    let mut setup = Setup::new(cfg);
     let mut actions = Actions::default();
+    actions.prepare(&setup.plan);
     let mut retry = RETRY_MIN;
     let mut last_error = String::new();
     loop {
-        let result = match device::find(cfg.device.as_deref()) {
-            Ok(Some(pad)) => serve(pad, path, &mut cfg, &signals, &mut actions, debug),
+        let result = match device::find(setup.cfg.device.as_deref()) {
+            Ok(Some(pad)) => serve(pad, path, &mut setup, &signals, &mut actions, debug),
             Ok(None) => Err("no touchpad found (try `touchrail doctor`)".into()),
             Err(e) => Err(format!("cannot open the touchpad: {e}")),
         };
@@ -127,12 +150,12 @@ pub fn run(path: &Path, mut cfg: Config, debug: bool) -> Result<(), String> {
                 Err(e) => return Err(format!("poll: {e}")),
             }
             let sig = drain(&signals);
-            actions.pump(&cfg.zones);
+            actions.pump(&setup.plan);
             if sig.quit {
                 return Ok(());
             }
             if sig.reload {
-                reload(path, &mut cfg, &mut actions);
+                reload(path, &mut setup, &mut actions);
                 break;
             }
         }
@@ -152,7 +175,7 @@ struct Session {
 fn serve(
     mut pad: Pad,
     path: &Path,
-    cfg: &mut Config,
+    setup: &mut Setup,
     signals: &SignalFd,
     actions: &mut Actions,
     debug: bool,
@@ -171,7 +194,7 @@ fn serve(
     );
     let mut s = Session {
         mirror: Mirror::new(pad.slots, pad.key_codes()),
-        gesture: Gesture::new(cfg),
+        gesture: Gesture::new(&setup.cfg),
         pad,
         virt,
         start: SystemTime::now(),
@@ -182,13 +205,21 @@ fn serve(
     }
 
     loop {
-        actions.pump(&cfg.zones);
+        actions.pump(&setup.plan);
+        // A still finger sends no events: wake up for the gesture's next timeout.
+        let timeout = match s.gesture.deadline() {
+            Some(at) => {
+                let left = at.saturating_sub(s.now());
+                PollTimeout::try_from(Duration::from_millis(left)).unwrap_or(PollTimeout::MAX)
+            }
+            None => PollTimeout::NONE,
+        };
         let (sig_ready, pad_ready) = {
             let mut fds = [
                 PollFd::new(signals.as_fd(), PollFlags::POLLIN),
                 PollFd::new(s.pad.dev.as_fd(), PollFlags::POLLIN),
             ];
-            match poll(&mut fds, PollTimeout::NONE) {
+            match poll(&mut fds, timeout) {
                 Ok(_) | Err(Errno::EINTR) => {}
                 Err(e) => return Err(format!("poll: {e}")),
             }
@@ -202,7 +233,7 @@ fn serve(
                 return Ok(Exit::Quit);
             }
             if sig.reload {
-                match reload(path, cfg, actions) {
+                match reload(path, setup, actions) {
                     Reload::Failed => {}
                     Reload::DeviceChanged => {
                         s.shutdown();
@@ -210,7 +241,7 @@ fn serve(
                     }
                     Reload::Done => {
                         // Zone indexes may have changed: no gesture survives a reload.
-                        s.gesture = Gesture::new(cfg);
+                        s.gesture = Gesture::new(&setup.cfg);
                         s.gesture.pass_through();
                         let evs = s.mirror.frame(None, None);
                         s.emit(&evs).map_err(|e| s.fail(&name, e))?;
@@ -219,6 +250,13 @@ fn serve(
             }
         }
         if !pad_ready {
+            let now = s.now();
+            if s.gesture.deadline().is_some_and(|at| now >= at) {
+                let out = s.gesture.tick(now);
+                if let Err(Some(e)) = s.apply(setup, actions, out, now) {
+                    return Err(s.fail(&name, e));
+                }
+            }
             continue;
         }
         let fetched = s.pad.dev.fetch_events().map(|evs| evs.collect::<Vec<_>>());
@@ -236,7 +274,7 @@ fn serve(
         for ev in events {
             let step = match s.mirror.feed(ev) {
                 Fed::Partial => Ok(()),
-                Fed::Frame => s.frame(cfg, actions, ev.timestamp()),
+                Fed::Frame => s.frame(setup, actions, ev.timestamp()),
                 // The rest of this batch is older than the state just read: drop it.
                 Fed::Resync => s.resync().and(Err(None)),
             };
@@ -276,7 +314,15 @@ impl Session {
         Ok(self.emit(&evs)?)
     }
 
-    fn frame(&mut self, cfg: &Config, actions: &mut Actions, at: SystemTime) -> Step {
+    /// Milliseconds since the session started, on the clock the events use.
+    fn now(&self) -> u64 {
+        SystemTime::now()
+            .duration_since(self.start)
+            .unwrap_or_default()
+            .as_millis() as u64
+    }
+
+    fn frame(&mut self, setup: &Setup, actions: &mut Actions, at: SystemTime) -> Step {
         let real = self.mirror.real();
         let touches = gesture::touches(real, self.pad.x, self.pad.y);
         let button = [KeyCode::BTN_LEFT, KeyCode::BTN_RIGHT, KeyCode::BTN_MIDDLE]
@@ -289,38 +335,47 @@ impl Session {
             .as_millis() as u64;
         let before = self.gesture.phase();
         let out = self.gesture.frame(&touches, button, now);
+        self.apply(setup, actions, out, now)?;
+        if self.debug && (!touches.is_empty() || before != self.gesture.phase()) {
+            self.print_frame(&setup.cfg, now, &touches);
+        }
+        Ok(())
+    }
 
-        for effect in &out.effects {
-            match *effect {
+    /// Run a gesture's effects, then bring the virtual pad up to date.
+    fn apply(&mut self, setup: &Setup, actions: &mut Actions, out: Output, now: u64) -> Step {
+        let plan = &setup.plan;
+        for effect in out.effects {
+            let once = match effect {
                 Effect::Step { zone, up } => {
                     if self.debug {
                         let dir = if up { "up" } else { "down" };
-                        let edge = edge_name(cfg.zones[zone].edge);
+                        let edge = edge_name(setup.cfg.zones[zone].edge);
                         eprintln!("[{now:>7}ms] step {dir} on {edge}");
                     }
                     actions.step(zone, up);
-                }
-                Effect::ZoneTap { zone } => {
-                    if let Some(cmd) = &cfg.zones[zone].cmd_tap {
-                        if self.debug {
-                            eprintln!("[{now:>7}ms] tap: {cmd}");
-                        }
-                        actions.run(cmd);
-                    }
+                    continue;
                 }
                 Effect::Tap { slot } => {
                     let evs = self.mirror.frame(None, Some(slot));
                     self.emit(&evs)?;
+                    continue;
                 }
+                Effect::ZoneTap { zone } => ("tap", plan.zones[zone].tap.as_ref()),
+                Effect::Hold { zone } => ("hold", plan.zones[zone].hold.as_ref()),
+                Effect::SwipeIn { zone } => ("swipe in", plan.zones[zone].swipe_in.as_ref()),
+                Effect::CornerTap { corner } => ("corner tap", plan.corners.get(corner)),
+            };
+            if let (what, Some(exec)) = once {
+                if self.debug {
+                    eprintln!("[{now:>7}ms] {what}: {}", exec.describe());
+                }
+                actions.run(exec);
             }
         }
         let evs = self.mirror.frame(out.hidden, None);
         self.emit(&evs)?;
-        actions.pump(&cfg.zones);
-
-        if self.debug && (!touches.is_empty() || before != self.gesture.phase()) {
-            self.print_frame(cfg, now, &touches);
-        }
+        actions.pump(plan);
         Ok(())
     }
 
@@ -339,8 +394,13 @@ impl Session {
         }
         line += match self.gesture.phase() {
             Phase::Idle => " idle",
+            Phase::Pending {
+                target: Target::Corner(_),
+                ..
+            } => " corner (hidden)",
             Phase::Pending { .. } => " pending (hidden)",
             Phase::Active { .. } => " active (hidden)",
+            Phase::Spent { .. } => " done (hidden)",
             Phase::Passthrough => " passthrough",
         };
         eprintln!("{line}");

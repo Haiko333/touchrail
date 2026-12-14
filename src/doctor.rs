@@ -3,6 +3,7 @@
 use crate::action::STEPS_VAR;
 use crate::config::{self, Config};
 use crate::device;
+use crate::exec::{self, Exec, Plan};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -108,13 +109,6 @@ fn first_word(cmd: &str) -> Option<&str> {
     cmd.split_whitespace().find(|w| !w.contains('='))
 }
 
-fn on_path(program: &str) -> bool {
-    Command::new("sh")
-        .args(["-c", "command -v \"$1\" >/dev/null", "sh", program])
-        .status()
-        .is_ok_and(|s| s.success())
-}
-
 fn systemctl(verb: &str) -> String {
     Command::new("systemctl")
         .args(["--user", verb, "touchrail.service"])
@@ -206,15 +200,28 @@ pub fn doctor(path: &Path, running: bool) -> Result<(), String> {
         r.warn(service);
     }
 
-    println!("commands");
-    for (i, z) in cfg.iter().flat_map(|c| c.zones.iter()).enumerate() {
-        let cmds = [Some(&z.cmd_up), Some(&z.cmd_down), z.cmd_tap.as_ref()];
-        for cmd in cmds.into_iter().flatten() {
-            let label = format!("zone[{i}] {}: {cmd}", crate::daemon::edge_name(z.edge));
-            match first_word(cmd) {
-                Some(p) if !on_path(p) => r.fail(format!("{label} ({p} not found)")),
-                _ if cmd.contains(STEPS_VAR) => r.ok(format!("{label} (merges steps)")),
-                _ => r.ok(label),
+    println!("actions");
+    let env = exec::detect();
+    if env.hyprland {
+        r.ok(format!(
+            "Hyprland: media keys are pressed when bound ({} bound), commands otherwise",
+            env.bound.iter().filter(|k| k.starts_with("XF86")).count()
+        ));
+    } else {
+        r.ok("media keys are pressed; your desktop handles them (KDE, GNOME…)");
+    }
+    if let Some(cfg) = &cfg {
+        let plan = Plan::new(cfg, &env);
+        for (label, e) in plan.describe(cfg) {
+            let msg = format!("{label}: {}", e.describe());
+            match e {
+                Exec::Key(_) => r.ok(msg),
+                Exec::Unavailable(_) => r.warn(msg),
+                Exec::Cmd(cmd) => match first_word(cmd) {
+                    Some(p) if !exec::on_path(p) => r.fail(format!("{msg} ({p} not found)")),
+                    _ if cmd.contains(STEPS_VAR) => r.ok(format!("{msg} (merges steps)")),
+                    _ => r.ok(msg),
+                },
             }
         }
     }

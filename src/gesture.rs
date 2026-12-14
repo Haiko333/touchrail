@@ -1,24 +1,36 @@
-//! Gesture state machine: decides, frame by frame, whether a finger belongs to a zone.
+//! Gesture state machine: decides, frame by frame, whether a finger belongs to a rail.
 //!
 //! ```text
-//! Idle ── one finger lands in a zone ──> Pending (hidden)
-//!      └─ any other contact ───────────> Passthrough
-//! Pending ── moves along the edge ≥ threshold ──> Active (hidden, first slider step)
-//!         ├─ 2nd finger, click, palm, or moves across first ──> Passthrough (revealed)
-//!         └─ lifts ──> Idle (short touch: cmd_tap, or replayed as a tap)
-//! Active ── slider: every step_distance travelled ──> cmd_up / cmd_down
-//!        │  swipe: once, at step_distance ─────────> cmd_up / cmd_down
-//!        ├─ 2nd finger, click, palm ──> Passthrough (revealed)
+//! Idle ── one finger lands on a rail or an active corner ──> Pending (hidden)
+//!      └─ any other contact ─────────────────────────────> Passthrough
+//! Pending (rail) ── moves along the edge ≥ threshold ──> Active (first slider step)
+//!                ├─ fast inward move ≥ 20% within 250 ms ──> Spent (swipe_in)
+//!                ├─ still for 600 ms ──> Spent (hold)
+//!                ├─ 2nd finger, click, palm, sideways or slow inward ──> Passthrough
+//!                └─ lifts quickly ──> Idle (tap action, or replayed as a tap)
+//! Pending (corner) ── lifts quickly ──> Idle (corner action)
+//!                  └─ moves, rests, 2nd finger, click ──> Passthrough
+//! Active ── slider: every step_distance ──> up / down;  swipe: once ──> up / down
+//!        ├─ 2nd finger, click, palm ──> Passthrough
 //!        └─ lifts ──> Idle
+//! Spent ── lifts ──> Idle;  2nd finger, click, palm ──> Passthrough
 //! Passthrough ── all fingers lifted ──> Idle
 //! ```
+//! Hidden phases keep the finger away from the desktop; leaving them for Passthrough
+//! hands it back. Times come from the events, plus [`Gesture::tick`] for a still finger,
+//! which sends no events at all.
 
-use crate::config::{Config, Edge, Mode};
+use crate::config::{Config, Edge, Mode, Position};
 use crate::mirror::{MT_TOOL_PALM, State};
 use evdev::AbsoluteAxisCode as Abs;
 
-/// A touch held back no longer than this is replayed as a tap when it lifts.
+/// A touch held back no longer than this counts as a tap when it lifts.
 pub const TAP_MAX_MS: u64 = 180;
+/// A still finger on a rail for this long triggers the rail's hold action.
+pub const HOLD_MS: u64 = 600;
+/// An inward swipe must cross this much of the pad, within SWIPE_IN_MS of landing.
+pub const SWIPE_IN_PERCENT: f64 = 20.0;
+pub const SWIPE_IN_MS: u64 = 250;
 /// Speed (percent of the pad per second) above which acceleration adds steps.
 const ACCEL_FROM: f64 = 50.0;
 /// Acceleration never multiplies the travel by more than 1 + 3 × acceleration.
@@ -35,16 +47,24 @@ pub struct Touch {
     pub palm: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Zone(usize),
+    Corner(usize),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Phase {
     Idle,
     Pending {
         slot: usize,
         id: i32,
-        zone: usize,
+        target: Target,
         x0: f64,
         y0: f64,
         t0: u64,
+        /// Moving inward from a rail with a swipe_in action: maybe the start of a swipe.
+        swiping_in: bool,
     },
     Active {
         slot: usize,
@@ -53,6 +73,11 @@ pub enum Phase {
         x0: f64,
         y0: f64,
         slide: Slide,
+    },
+    /// A hold or inward swipe already fired: the finger stays hidden until it lifts.
+    Spent {
+        slot: usize,
+        id: i32,
     },
     Passthrough,
 }
@@ -82,9 +107,17 @@ pub enum Effect {
     Tap {
         slot: usize,
     },
-    /// Run the zone's cmd_tap.
     ZoneTap {
         zone: usize,
+    },
+    Hold {
+        zone: usize,
+    },
+    SwipeIn {
+        zone: usize,
+    },
+    CornerTap {
+        corner: usize,
     },
 }
 
@@ -101,13 +134,18 @@ struct ZoneArea {
     width: f64,
     step: f64,
     accel: f64,
+    from: f64,
+    to: f64,
     has_tap: bool,
+    has_hold: bool,
+    has_swipe_in: bool,
 }
 
 pub struct Gesture {
     zones: Vec<ZoneArea>,
+    corners: Vec<Position>,
+    corner_size: f64,
     threshold: f64,
-    dead: f64,
     phase: Phase,
 }
 
@@ -131,15 +169,29 @@ pub fn touches(state: &State, x: (i32, i32), y: (i32, i32)) -> Vec<Touch> {
         .collect()
 }
 
-/// Distance travelled along the edge (up or right is positive) and across it.
+/// Distance travelled along the edge (up or right is positive) and inward, away from
+/// the edge toward the middle of the pad (negative when moving toward the edge).
 fn travel(edge: Edge, x0: f64, y0: f64, t: &Touch) -> (f64, f64) {
     match edge {
-        Edge::Left | Edge::Right => (y0 - t.y, t.x - x0),
-        Edge::Top | Edge::Bottom => (t.x - x0, t.y - y0),
+        Edge::Left => (y0 - t.y, t.x - x0),
+        Edge::Right => (y0 - t.y, x0 - t.x),
+        Edge::Top => (t.x - x0, t.y - y0),
+        Edge::Bottom => (t.x - x0, y0 - t.y),
     }
 }
 
 impl Slide {
+    fn new(along: f64, now_ms: u64) -> Slide {
+        Slide {
+            pos: along,
+            anchor: along,
+            last: along,
+            t: now_ms,
+            speed: 0.0,
+            fired: false,
+        }
+    }
+
     /// Move to `along`, stretching the travel when the finger is fast and acceleration is on.
     fn advance(&mut self, along: f64, now_ms: u64, accel: f64) {
         let delta = along - self.last;
@@ -161,17 +213,25 @@ impl Gesture {
             zones: cfg
                 .zones
                 .iter()
-                .map(|z| ZoneArea {
-                    edge: z.edge,
-                    mode: z.mode,
-                    width: z.width_percent,
-                    step: z.step_distance_percent,
-                    accel: z.acceleration,
-                    has_tap: z.cmd_tap.is_some(),
+                .map(|z| {
+                    let (from, to) = z.span(cfg.dead_corner_percent);
+                    ZoneArea {
+                        edge: z.edge,
+                        mode: z.mode,
+                        width: z.width_percent,
+                        step: z.step_distance_percent,
+                        accel: z.acceleration,
+                        from,
+                        to,
+                        has_tap: z.tap().is_some(),
+                        has_hold: z.hold().is_some(),
+                        has_swipe_in: z.swipe_in().is_some(),
+                    }
                 })
                 .collect(),
+            corners: cfg.corners.iter().map(|c| c.position).collect(),
+            corner_size: cfg.dead_corner_percent,
             threshold: cfg.threshold_percent,
-            dead: cfg.dead_corner_percent,
             phase: Phase::Idle,
         }
     }
@@ -186,44 +246,123 @@ impl Gesture {
     }
 
     pub fn zone_at(&self, x: f64, y: f64) -> Option<usize> {
-        let along_ok = |v: f64| v >= self.dead && v <= 100.0 - self.dead;
-        self.zones.iter().position(|z| match z.edge {
-            Edge::Left => x <= z.width && along_ok(y),
-            Edge::Right => x >= 100.0 - z.width && along_ok(y),
-            Edge::Top => y <= z.width && along_ok(x),
-            Edge::Bottom => y >= 100.0 - z.width && along_ok(x),
+        self.zones.iter().position(|z| {
+            let (across, along) = match z.edge {
+                Edge::Left => (x, y),
+                Edge::Right => (100.0 - x, y),
+                Edge::Top => (y, x),
+                Edge::Bottom => (100.0 - y, x),
+            };
+            across <= z.width && along >= z.from && along <= z.to
         })
+    }
+
+    /// The configured corner under (x, y). Corners are dead_corner_percent of each axis.
+    pub fn corner_at(&self, x: f64, y: f64) -> Option<usize> {
+        let near = |v: f64| v <= self.corner_size;
+        let far = |v: f64| v >= 100.0 - self.corner_size;
+        self.corners.iter().position(|p| match p {
+            Position::TopLeft => near(x) && near(y),
+            Position::TopRight => far(x) && near(y),
+            Position::BottomLeft => near(x) && far(y),
+            Position::BottomRight => far(x) && far(y),
+        })
+    }
+
+    /// When [`Gesture::tick`] must run if no event comes before: a still finger sends none.
+    pub fn deadline(&self) -> Option<u64> {
+        match self.phase {
+            Phase::Pending {
+                target: Target::Corner(_),
+                t0,
+                ..
+            } => Some(t0 + TAP_MAX_MS + 1),
+            Phase::Pending {
+                swiping_in: true,
+                t0,
+                ..
+            } => Some(t0 + SWIPE_IN_MS + 1),
+            Phase::Pending {
+                target: Target::Zone(z),
+                t0,
+                ..
+            } if self.zones[z].has_hold => Some(t0 + HOLD_MS),
+            _ => None,
+        }
+    }
+
+    /// Apply the timeouts that are due, without a new frame.
+    pub fn tick(&mut self, now_ms: u64) -> Output {
+        let mut out = Output::default();
+        self.expire(now_ms, &mut out);
+        out.hidden = match self.phase {
+            Phase::Pending { slot, .. }
+            | Phase::Active { slot, .. }
+            | Phase::Spent { slot, .. } => Some(slot),
+            Phase::Idle | Phase::Passthrough => None,
+        };
+        out
+    }
+
+    fn expire(&mut self, now_ms: u64, out: &mut Output) {
+        let Phase::Pending {
+            slot,
+            id,
+            target,
+            t0,
+            swiping_in,
+            ..
+        } = self.phase
+        else {
+            return;
+        };
+        let age = now_ms.saturating_sub(t0);
+        self.phase = match target {
+            Target::Corner(_) if age > TAP_MAX_MS => Phase::Passthrough,
+            Target::Zone(_) if swiping_in && age > SWIPE_IN_MS => Phase::Passthrough,
+            Target::Zone(zone) if !swiping_in && self.zones[zone].has_hold && age >= HOLD_MS => {
+                out.effects.push(Effect::Hold { zone });
+                Phase::Spent { slot, id }
+            }
+            _ => self.phase,
+        };
     }
 
     pub fn frame(&mut self, touches: &[Touch], button: bool, now_ms: u64) -> Output {
         let mut out = Output::default();
+        self.expire(now_ms, &mut out);
         self.phase = match self.phase {
             Phase::Idle | Phase::Passthrough if touches.is_empty() => Phase::Idle,
             Phase::Passthrough => Phase::Passthrough,
-            Phase::Idle => match touches {
-                [t] if !button && !t.palm => match self.zone_at(t.x, t.y) {
-                    Some(zone) => {
-                        out.hidden = Some(t.slot);
-                        Phase::Pending {
-                            slot: t.slot,
-                            id: t.id,
-                            zone,
-                            x0: t.x,
-                            y0: t.y,
-                            t0: now_ms,
-                        }
-                    }
-                    None => Phase::Passthrough,
-                },
-                _ => Phase::Passthrough,
+            Phase::Idle => self.land(touches, button, now_ms, &mut out),
+            Phase::Pending {
+                slot,
+                id,
+                target: Target::Corner(corner),
+                x0,
+                y0,
+                t0,
+                ..
+            } => match self.own_touch(touches, slot, id, button) {
+                Err(Phase::Idle) if now_ms.saturating_sub(t0) <= TAP_MAX_MS => {
+                    out.effects.push(Effect::CornerTap { corner });
+                    Phase::Idle
+                }
+                Err(phase) => phase,
+                Ok(t) if (t.x - x0).hypot(t.y - y0) >= self.threshold => Phase::Passthrough,
+                Ok(_) => {
+                    out.hidden = Some(slot);
+                    self.phase
+                }
             },
             Phase::Pending {
                 slot,
                 id,
-                zone,
+                target: Target::Zone(zone),
                 x0,
                 y0,
                 t0,
+                ..
             } => match self.own_touch(touches, slot, id, button) {
                 Err(phase) => {
                     if phase == Phase::Idle && now_ms.saturating_sub(t0) <= TAP_MAX_MS {
@@ -235,43 +374,7 @@ impl Gesture {
                     }
                     phase
                 }
-                Ok(t) => {
-                    let z = &self.zones[zone];
-                    let (along, across) = travel(z.edge, x0, y0, t);
-                    if across.abs() >= self.threshold && across.abs() > along.abs() {
-                        Phase::Passthrough
-                    } else if along.abs() >= self.threshold && along != 0.0 {
-                        out.hidden = Some(slot);
-                        let mut slide = Slide {
-                            pos: along,
-                            anchor: along,
-                            last: along,
-                            t: now_ms,
-                            speed: 0.0,
-                            fired: false,
-                        };
-                        if z.mode == Mode::Slider {
-                            out.effects.push(Effect::Step {
-                                zone,
-                                up: along > 0.0,
-                            });
-                        } else {
-                            slide.anchor = 0.0;
-                            self.swipe(zone, &mut slide, &mut out);
-                        }
-                        Phase::Active {
-                            slot,
-                            id,
-                            zone,
-                            x0,
-                            y0,
-                            slide,
-                        }
-                    } else {
-                        out.hidden = Some(slot);
-                        self.phase
-                    }
-                }
+                Ok(t) => self.pending_zone(zone, slot, id, (x0, y0, t0), t, now_ms, &mut out),
             },
             Phase::Active {
                 slot,
@@ -306,8 +409,105 @@ impl Gesture {
                     }
                 }
             },
+            Phase::Spent { slot, id } => match self.own_touch(touches, slot, id, button) {
+                Err(phase) => phase,
+                Ok(_) => {
+                    out.hidden = Some(slot);
+                    self.phase
+                }
+            },
         };
         out
+    }
+
+    /// A single finger lands: an active corner or a rail takes it, anything else passes.
+    fn land(&self, touches: &[Touch], button: bool, now_ms: u64, out: &mut Output) -> Phase {
+        let [t] = touches else {
+            return Phase::Passthrough;
+        };
+        if button || t.palm {
+            return Phase::Passthrough;
+        }
+        let target = match (self.corner_at(t.x, t.y), self.zone_at(t.x, t.y)) {
+            (Some(c), _) => Target::Corner(c),
+            (None, Some(z)) => Target::Zone(z),
+            (None, None) => return Phase::Passthrough,
+        };
+        out.hidden = Some(t.slot);
+        Phase::Pending {
+            slot: t.slot,
+            id: t.id,
+            target,
+            x0: t.x,
+            y0: t.y,
+            t0: now_ms,
+            swiping_in: false,
+        }
+    }
+
+    /// A rail's finger moved: start sliding, fire an inward swipe, or give it back.
+    #[allow(clippy::too_many_arguments)]
+    fn pending_zone(
+        &self,
+        zone: usize,
+        slot: usize,
+        id: i32,
+        (x0, y0, t0): (f64, f64, u64),
+        t: &Touch,
+        now_ms: u64,
+        out: &mut Output,
+    ) -> Phase {
+        let z = &self.zones[zone];
+        let (along, inward) = travel(z.edge, x0, y0, t);
+        let quick = now_ms.saturating_sub(t0) <= SWIPE_IN_MS;
+        let pending = |swiping_in| Phase::Pending {
+            slot,
+            id,
+            target: Target::Zone(zone),
+            x0,
+            y0,
+            t0,
+            swiping_in,
+        };
+        if inward.abs() >= self.threshold && inward.abs() > along.abs() {
+            if !(z.has_swipe_in && quick && inward > 0.0) {
+                return Phase::Passthrough;
+            }
+            out.hidden = Some(slot);
+            if inward >= SWIPE_IN_PERCENT {
+                out.effects.push(Effect::SwipeIn { zone });
+                return Phase::Spent { slot, id };
+            }
+            return pending(true);
+        }
+        out.hidden = Some(slot);
+        if along.abs() >= self.threshold && along != 0.0 {
+            let mut slide = Slide::new(along, now_ms);
+            if z.mode == Mode::Slider {
+                out.effects.push(Effect::Step {
+                    zone,
+                    up: along > 0.0,
+                });
+            } else {
+                slide.anchor = 0.0;
+                self.swipe(zone, &mut slide, out);
+            }
+            return Phase::Active {
+                slot,
+                id,
+                zone,
+                x0,
+                y0,
+                slide,
+            };
+        }
+        pending(matches!(
+            self.phase,
+            Phase::Pending {
+                swiping_in: true,
+                ..
+            }
+        ))
     }
 
     /// One step per step_distance between the anchor and the (accelerated) position.
@@ -392,7 +592,7 @@ cmd_down = "left"
             .iter()
             .filter_map(|e| match e {
                 Effect::Step { up, .. } => Some(*up),
-                Effect::Tap { .. } | Effect::ZoneTap { .. } => None,
+                _ => None,
             })
             .collect()
     }
@@ -632,6 +832,101 @@ cmd_down = "left"
             fast > 20 && fast <= 40,
             "500%/s: up to 4x the travel, got {fast}"
         );
+    }
+
+    fn rail(extra: &str) -> Gesture {
+        with_zone(extra)
+    }
+
+    #[test]
+    fn hold_fires_after_600_ms_even_without_new_events() {
+        let mut g = rail("cmd_hold = \"h\"");
+        g.frame(&[t(4.0, 50.0)], false, 0);
+        assert_eq!(g.deadline(), Some(HOLD_MS));
+        assert!(g.tick(HOLD_MS - 1).effects.is_empty());
+        let out = g.tick(HOLD_MS);
+        assert_eq!(out.effects, vec![Effect::Hold { zone: 0 }]);
+        assert_eq!(out.hidden, Some(0), "the finger stays hidden");
+        // Sliding afterwards does nothing; lifting ends it without a click.
+        assert!(g.frame(&[t(4.0, 30.0)], false, 700).effects.is_empty());
+        assert_eq!(g.frame(&[], false, 800), Output::default());
+        assert_eq!(g.phase(), Phase::Idle);
+    }
+
+    #[test]
+    fn hold_does_not_fire_once_the_finger_slides() {
+        let mut g = rail("cmd_hold = \"h\"");
+        g.frame(&[t(4.0, 50.0)], false, 0);
+        g.frame(&[t(4.0, 45.0)], false, 100);
+        assert_eq!(g.deadline(), None);
+        assert!(steps(&g.frame(&[t(4.0, 45.0)], false, 900)).is_empty());
+        assert!(
+            !g.frame(&[t(4.0, 45.0)], false, 900)
+                .effects
+                .contains(&Effect::Hold { zone: 0 })
+        );
+    }
+
+    #[test]
+    fn fast_inward_swipe_fires_slow_one_moves_the_pointer() {
+        let mut g = rail("cmd_swipe_in = \"s\"");
+        g.frame(&[t(2.0, 50.0)], false, 0);
+        let out = g.frame(&[t(10.0, 50.0)], false, 60);
+        assert_eq!(
+            (out.hidden, out.effects.len()),
+            (Some(0), 0),
+            "maybe a swipe"
+        );
+        let out = g.frame(&[t(25.0, 51.0)], false, 120);
+        assert_eq!(out.effects, vec![Effect::SwipeIn { zone: 0 }]);
+        assert!(matches!(g.phase(), Phase::Spent { .. }));
+
+        let mut g = rail("cmd_swipe_in = \"s\"");
+        g.frame(&[t(2.0, 50.0)], false, 0);
+        g.frame(&[t(10.0, 50.0)], false, 60);
+        let out = g.tick(SWIPE_IN_MS + 1);
+        assert_eq!(
+            (out.hidden, g.phase()),
+            (None, Phase::Passthrough),
+            "too slow"
+        );
+    }
+
+    #[test]
+    fn inward_moves_pass_through_on_rails_without_swipe_in() {
+        let mut g = rail("");
+        g.frame(&[t(2.0, 50.0)], false, 0);
+        assert_eq!(g.frame(&[t(10.0, 50.0)], false, 60).hidden, None);
+    }
+
+    #[test]
+    fn corner_tap_runs_its_action_and_a_resting_finger_is_given_back() {
+        let cfg = format!("{CFG}[[corner]]\nposition = \"top-right\"\ncmd_tap = \"c\"\n");
+        let mut g = Gesture::new(&Config::parse(&cfg).unwrap());
+        assert_eq!(g.frame(&[t(95.0, 5.0)], false, 0).hidden, Some(0));
+        let out = g.frame(&[], false, 100);
+        assert_eq!(out.effects, vec![Effect::CornerTap { corner: 0 }]);
+
+        assert_eq!(g.frame(&[t(95.0, 5.0)], false, 1000).hidden, Some(0));
+        let out = g.tick(1000 + TAP_MAX_MS + 1);
+        assert_eq!((out.hidden, g.phase()), (None, Phase::Passthrough));
+        assert!(g.frame(&[], false, 1500).effects.is_empty());
+
+        // A corner without an action stays an ordinary touch.
+        assert_eq!(g.frame(&[t(5.0, 95.0)], false, 2000), Output::default());
+    }
+
+    #[test]
+    fn segments_split_an_edge() {
+        let cfg = "[[zone]]\nedge = \"left\"\nwidth_percent = 8.0\nstep_distance_percent = 4.0\n\
+                   action = \"volume\"\nto_percent = 50.0\n\
+                   [[zone]]\nedge = \"left\"\nwidth_percent = 8.0\nstep_distance_percent = 4.0\n\
+                   action = \"brightness\"\nfrom_percent = 50.0\n";
+        let g = Gesture::new(&Config::parse(cfg).unwrap());
+        assert_eq!(g.zone_at(4.0, 30.0), Some(0));
+        assert_eq!(g.zone_at(4.0, 70.0), Some(1));
+        assert_eq!(g.zone_at(4.0, 5.0), None, "dead corner still applies");
+        assert_eq!(g.zone_at(4.0, 95.0), None);
     }
 
     #[test]

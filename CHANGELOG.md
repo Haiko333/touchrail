@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Built-in actions: `action = "volume"`, `brightness`, `keyboard_backlight`, `track`
+  and `workspace` for rails; `mute`, `mic_mute`, `play_pause`, `next_track` and
+  `previous_track` for taps, holds, inward swipes and corners. They press the media
+  keys through a virtual keyboard, so every desktop applies them with its own on-screen
+  display. On Hyprland, unbound keys fall back to `wpctl`, `brightnessctl`, `playerctl`
+  or `hyprctl`.
+- `hold` / `cmd_hold`: the finger resting 0.6 s on a rail.
+- `swipe_in` / `cmd_swipe_in`: a quick move from a rail into the pad.
+- `[[corner]]` entries: a tap in a corner runs an action.
+- `from_percent` / `to_percent`: several rails on one edge.
+- `touchrail doctor` shows what every action does on the machine.
+
+### Changed
+
+- The default config uses `action = "volume"` and `action = "brightness"`, which work
+  on any desktop. Configs with `cmd_up` / `cmd_down` keep working.
+
 ## [0.1.0] - 2026-12-14
 
 ### Added
