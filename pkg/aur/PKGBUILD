@@ -1,7 +1,7 @@
 # Maintainer: Haiko333 <https://github.com/Haiko333>
 pkgname=touchrail-git
 _pkgname=touchrail
-pkgver=0.1.0.r0.g0000000
+pkgver=0.2.0.r0.g0000000
 pkgrel=1
 pkgdesc="Turn the edges of a touchpad into volume, brightness or any-command sliders"
 arch=('x86_64' 'aarch64')

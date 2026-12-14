@@ -1,6 +1,6 @@
 [package]
 name = "touchrail"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.89"
 description = "Turn the edges of a Linux touchpad into volume, brightness or any-command sliders"
