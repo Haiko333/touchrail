@@ -3,7 +3,7 @@
 use crate::mirror::{Slot, State};
 use evdev::raw_stream::{self, RawDevice};
 use evdev::uinput::VirtualDevice;
-use evdev::{AbsInfo, AbsoluteAxisCode as Abs, PropType, UinputAbsSetup};
+use evdev::{AbsInfo, AbsoluteAxisCode as Abs, BusType, PropType, UinputAbsSetup};
 use std::io;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
@@ -29,12 +29,26 @@ fn is_touchpad(dev: &RawDevice) -> bool {
 
 /// Devices made through uinput, touchrail's own included, live under /sys/devices/virtual.
 /// Their name and ids can be identical to a real pad's, their sysfs path cannot.
-fn is_virtual(event_node: &Path) -> bool {
+pub fn is_virtual(event_node: &Path) -> bool {
     let Some(name) = event_node.file_name() else {
         return true;
     };
     std::fs::canonicalize(Path::new("/sys/class/input").join(name))
         .map_or(true, |p| p.starts_with("/sys/devices/virtual"))
+}
+
+/// USB and Bluetooth pads (and receivers that expose one, like Logitech's) come after the
+/// built-in pad, which sits on I2C, SMBus or PS/2.
+pub fn is_external(dev: &RawDevice) -> bool {
+    let bus = dev.input_id().bus_type();
+    bus == BusType::BUS_USB || bus == BusType::BUS_BLUETOOTH
+}
+
+/// 12 for /dev/input/event12, so event9 sorts before event12.
+fn event_number(path: &Path) -> u32 {
+    path.file_name()
+        .and_then(|n| n.to_str()?.strip_prefix("event")?.parse().ok())
+        .unwrap_or(u32::MAX)
 }
 
 /// The touchpad named by `selector` (a /dev/input path, or part of the device name),
@@ -54,7 +68,7 @@ pub fn find(selector: Option<&str>) -> io::Result<Option<Pad>> {
         };
         name_ok && is_touchpad(dev) && !is_virtual(path)
     });
-    candidates.sort_by(|a, b| a.0.cmp(&b.0));
+    candidates.sort_by_key(|(path, dev)| (is_external(dev), event_number(path)));
     let Some((path, dev)) = candidates.into_iter().next() else {
         return Ok(None);
     };
