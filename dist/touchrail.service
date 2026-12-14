@@ -1,0 +1,14 @@
+[Unit]
+Description=Touchpad edge sliders (touchrail)
+Documentation=https://github.com/Haiko333/touchrail
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/touchrail
+Restart=on-failure
+RestartSec=2
+ExecReload=/bin/kill -HUP $MAINPID
+
+[Install]
+WantedBy=graphical-session.target

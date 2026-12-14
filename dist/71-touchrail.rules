@@ -1,0 +1,7 @@
+# touchrail: let the person signed in at this seat read touchpads and create the virtual
+# touchpad through /dev/uinput, without being in the `input` group (which would also
+# expose every keyboard).
+# The number must stay below 73, where systemd turns the uaccess tag into an ACL, and
+# above 60, where ID_INPUT_TOUCHPAD is set.
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHPAD}=="1", TAG+="uaccess"
+SUBSYSTEM=="misc", KERNEL=="uinput", TAG+="uaccess", OPTIONS+="static_node=uinput"
