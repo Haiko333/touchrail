@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `touchrail config`: a local web page to see and edit the config. It draws the
+  touchpad to scale with its rails and corners, shows what each action runs on the
+  machine, and applies changes by rewriting `config.toml` (comments kept) and reloading
+  the daemon. Localhost only, behind a secret link; it stops when the page closes.
+
 ## [0.2.0] - 2026-12-14
 
 ### Added

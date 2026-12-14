@@ -204,6 +204,20 @@ in a corner, stays an ordinary touch. Physical clicks in the corners never chang
 | `threshold_percent` | `3.0` | Travel along the edge before the rail takes over. Shorter moves and taps stay normal touches. |
 | `dead_corner_percent` | `10.0` | Rails do not start this close to either end of their edge, so corner clicks keep working. Also the size of `[[corner]]` areas. |
 
+### Edit it in a page
+
+```sh
+touchrail config
+```
+
+opens a local page in your browser: the touchpad drawn to scale, each rail and corner
+with what it does, and what every action will run on this machine. Click a rail, an
+edge or a corner to change it, then **Apply**: touchrail validates the config, writes
+`config.toml` while keeping your comments, and reloads the daemon.
+
+The page only listens on 127.0.0.1, works through a secret link printed in the
+terminal, and stops a few seconds after you close it.
+
 ### Built-in actions
 
 | Action | Use | Key pressed | Hyprland fallback when the key is not bound |
@@ -321,6 +335,7 @@ Press Ctrl+C when done, then `systemctl --user start touchrail`.
 | Command | What it does |
 |---|---|
 | `touchrail` | Run the daemon (what the service does). `--debug` prints positions and steps. |
+| `touchrail config` | Edit the config in a local web page, then apply it to the running daemon. |
 | `touchrail doctor` | Check the config, permissions, uinput, the touchpad, the service, and what each action does on this machine. |
 | `touchrail devices` | List the touchpads the kernel sees, with access and type. |
 | `touchrail check-config` | Validate the config and exit. |

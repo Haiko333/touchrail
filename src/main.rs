@@ -7,6 +7,7 @@ mod doctor;
 mod exec;
 mod gesture;
 mod mirror;
+mod ui;
 
 use std::fs::File;
 use std::os::unix::fs::OpenOptionsExt;
@@ -20,6 +21,7 @@ Usage: touchrail [COMMAND] [--config PATH] [--debug]
 
 Commands:
   run           run the daemon (default)
+  config        edit the config in a local web page
   doctor        check permissions, touchpad, config and service
   devices       list the touchpads the kernel sees
   check-config  validate the config file and exit
@@ -37,6 +39,7 @@ Reload the config of a running daemon with SIGHUP
 #[derive(Clone, Copy, PartialEq)]
 enum Cmd {
     Run,
+    Config,
     Doctor,
     Devices,
     CheckConfig,
@@ -59,6 +62,7 @@ fn parse_args() -> Result<Option<Args>, String> {
     while let Some(arg) = it.next() {
         match (arg.to_str(), first) {
             (Some("run"), true) => args.cmd = Cmd::Run,
+            (Some("config"), true) => args.cmd = Cmd::Config,
             (Some("doctor"), true) => args.cmd = Cmd::Doctor,
             (Some("devices"), true) => args.cmd = Cmd::Devices,
             (Some("check-config"), true) => args.cmd = Cmd::CheckConfig,
@@ -103,6 +107,7 @@ fn dispatch(args: &Args) -> Result<(), String> {
     match args.cmd {
         Cmd::Devices => doctor::devices(),
         Cmd::CheckConfig => doctor::check_config(&path),
+        Cmd::Config => ui::run(&path),
         Cmd::Doctor => {
             let running = matches!(lock(), Ok(None));
             doctor::doctor(&path, running)
