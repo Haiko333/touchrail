@@ -1,11 +1,11 @@
 [package]
-name = "edgepad"
+name = "touchrail"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
 description = "Turn the edges of a Linux touchpad into volume, brightness or any-command sliders"
 license = "MIT"
-repository = "https://github.com/Haiko333/edgepad"
+repository = "https://github.com/Haiko333/touchrail"
 readme = "README.md"
 keywords = ["touchpad", "evdev", "uinput", "wayland", "gestures"]
 categories = ["command-line-utilities", "hardware-support"]

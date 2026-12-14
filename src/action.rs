@@ -16,7 +16,7 @@ impl Actions {
             .spawn()
         {
             Ok(child) => self.running.push((child, cmd.to_string())),
-            Err(e) => eprintln!("edgepad: cannot run `{cmd}`: {e}"),
+            Err(e) => eprintln!("touchrail: cannot run `{cmd}`: {e}"),
         }
     }
 
@@ -26,12 +26,12 @@ impl Actions {
                 Ok(None) => true,
                 Ok(Some(status)) => {
                     if !status.success() {
-                        eprintln!("edgepad: `{cmd}` failed ({status})");
+                        eprintln!("touchrail: `{cmd}` failed ({status})");
                     }
                     false
                 }
                 Err(e) => {
-                    eprintln!("edgepad: `{cmd}`: {e}");
+                    eprintln!("touchrail: `{cmd}`: {e}");
                     false
                 }
             });

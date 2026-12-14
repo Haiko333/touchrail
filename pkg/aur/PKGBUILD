@@ -1,11 +1,11 @@
 # Maintainer: Haiko333 <https://github.com/Haiko333>
-pkgname=edgepad-git
-_pkgname=edgepad
+pkgname=touchrail-git
+_pkgname=touchrail
 pkgver=0.1.0.r0.g0000000
 pkgrel=1
 pkgdesc="Turn the edges of a touchpad into volume, brightness or any-command sliders"
 arch=('x86_64' 'aarch64')
-url="https://github.com/Haiko333/edgepad"
+url="https://github.com/Haiko333/touchrail"
 license=('MIT')
 depends=('gcc-libs' 'glibc')
 makedepends=('cargo' 'git')
@@ -13,7 +13,7 @@ optdepends=('wireplumber: default volume commands (wpctl)'
             'brightnessctl: default brightness commands')
 provides=("$_pkgname")
 conflicts=("$_pkgname")
-install=edgepad.install
+install=touchrail.install
 source=("$_pkgname::git+$url.git")
 sha256sums=('SKIP')
 
@@ -45,10 +45,10 @@ check() {
 
 package() {
   cd "$_pkgname"
-  install -Dm755 target/release/edgepad -t "$pkgdir/usr/bin/"
-  install -Dm644 dist/edgepad.service -t "$pkgdir/usr/lib/systemd/user/"
-  install -Dm644 dist/71-edgepad.rules -t "$pkgdir/usr/lib/udev/rules.d/"
-  install -Dm644 dist/edgepad-modules-load.conf "$pkgdir/usr/lib/modules-load.d/edgepad.conf"
+  install -Dm755 target/release/touchrail -t "$pkgdir/usr/bin/"
+  install -Dm644 dist/touchrail.service -t "$pkgdir/usr/lib/systemd/user/"
+  install -Dm644 dist/71-touchrail.rules -t "$pkgdir/usr/lib/udev/rules.d/"
+  install -Dm644 dist/touchrail-modules-load.conf "$pkgdir/usr/lib/modules-load.d/touchrail.conf"
   install -Dm644 README.md config.example.toml -t "$pkgdir/usr/share/doc/$_pkgname/"
   install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname/"
 }

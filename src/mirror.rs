@@ -163,7 +163,7 @@ impl Mirror {
 
     /// Events that bring the virtual device to the real state, minus the `hidden` slot,
     /// plus the `ghost` slot: the last contact of a slot that has lifted, replayed once so
-    /// a tap that edgepad held back still reaches the desktop. Slot changes come first,
+    /// a tap that touchrail held back still reaches the desktop. Slot changes come first,
     /// before buttons, so a revealed finger is known when a click in the same frame lands.
     pub fn frame(&mut self, hidden: Option<usize>, ghost: Option<usize>) -> Vec<InputEvent> {
         let mut slots = self.real.slots.clone();

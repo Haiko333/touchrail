@@ -1,4 +1,4 @@
-# edgepad configuration
+# touchrail configuration
 # All distances are percentages of the touchpad surface:
 # of its width for left/right zones and horizontal moves,
 # of its height for top/bottom zones and vertical moves.

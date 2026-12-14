@@ -78,7 +78,7 @@ impl Config {
     }
 }
 
-/// `$XDG_CONFIG_HOME/edgepad/config.toml`, or `~/.config/edgepad/config.toml`.
+/// `$XDG_CONFIG_HOME/touchrail/config.toml`, or `~/.config/touchrail/config.toml`.
 pub fn default_path() -> io::Result<PathBuf> {
     let base = match std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
         Some(dir) => PathBuf::from(dir),
@@ -86,7 +86,7 @@ pub fn default_path() -> io::Result<PathBuf> {
             .map(|h| PathBuf::from(h).join(".config"))
             .ok_or_else(|| io::Error::other("neither XDG_CONFIG_HOME nor HOME is set"))?,
     };
-    Ok(base.join("edgepad").join("config.toml"))
+    Ok(base.join("touchrail").join("config.toml"))
 }
 
 /// Read the config, writing the default one first if the file does not exist.
@@ -96,7 +96,7 @@ pub fn load_or_create(path: &Path) -> Result<Config, String> {
             fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
         fs::write(path, DEFAULT_CONFIG).map_err(|e| format!("{}: {e}", path.display()))?;
-        eprintln!("edgepad: wrote default config to {}", path.display());
+        eprintln!("touchrail: wrote default config to {}", path.display());
     }
     let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     Config::parse(&text).map_err(|e| format!("{}: {e}", path.display()))

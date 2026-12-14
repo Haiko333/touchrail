@@ -23,12 +23,12 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 const HELP: &str = "\
-edgepad - turn touchpad edges into sliders for volume, brightness or any command
+touchrail - turn touchpad edges into sliders for volume, brightness or any command
 
-Usage: edgepad [--debug] [--config PATH]
+Usage: touchrail [--debug] [--config PATH]
 
   --debug        print finger positions, zones and steps (for calibration)
-  --config PATH  config file (default: ~/.config/edgepad/config.toml,
+  --config PATH  config file (default: ~/.config/touchrail/config.toml,
                  created with defaults on first run)
   -h, --help     show this help
   -V, --version  show the version";
@@ -58,7 +58,7 @@ fn parse_args() -> Result<Option<Args>, String> {
                 return Ok(None);
             }
             Some("-V" | "--version") => {
-                println!("edgepad {}", env!("CARGO_PKG_VERSION"));
+                println!("touchrail {}", env!("CARGO_PKG_VERSION"));
                 return Ok(None);
             }
             _ => return Err(format!("unknown argument {arg:?}\n\n{HELP}")),
@@ -75,19 +75,19 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("edgepad: {e}");
+            eprintln!("touchrail: {e}");
             ExitCode::FAILURE
         }
     }
 }
 
-/// One edgepad per user: two would fight over the grab.
+/// One touchrail per user: two would fight over the grab.
 fn lock() -> Result<File, String> {
     // Only the private runtime dir: a shared /tmp would let others plant a symlink here.
     let dir = std::env::var_os("XDG_RUNTIME_DIR")
         .filter(|d| !d.is_empty())
-        .ok_or("XDG_RUNTIME_DIR is not set (run edgepad inside your login session)")?;
-    let path = PathBuf::from(dir).join("edgepad.lock");
+        .ok_or("XDG_RUNTIME_DIR is not set (run touchrail inside your login session)")?;
+    let path = PathBuf::from(dir).join("touchrail.lock");
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -97,7 +97,7 @@ fn lock() -> Result<File, String> {
         .open(&path)
         .map_err(|e| format!("{}: {e}", path.display()))?;
     file.try_lock().map_err(|_| {
-        "edgepad is already running (if it is the service: systemctl --user stop edgepad)"
+        "touchrail is already running (if it is the service: systemctl --user stop touchrail)"
             .to_string()
     })?;
     Ok(file)
@@ -135,13 +135,13 @@ fn run(args: &Args) -> Result<(), String> {
         match result {
             Ok(Exit::Signal) => return Ok(()),
             Ok(Exit::Gone) => {
-                eprintln!("edgepad: touchpad disconnected, waiting for it");
+                eprintln!("touchrail: touchpad disconnected, waiting for it");
                 retry = RETRY_MIN;
                 last_error.clear();
             }
             Err(e) => {
                 if e != last_error {
-                    eprintln!("edgepad: {e}, retrying");
+                    eprintln!("touchrail: {e}, retrying");
                     last_error = e;
                 }
             }
@@ -190,7 +190,7 @@ fn serve(
     })?;
     let syspath = virt.get_syspath().map(|p| p.display().to_string());
     eprintln!(
-        "edgepad: using {name}, mirrored on {}",
+        "touchrail: using {name}, mirrored on {}",
         syspath.as_deref().unwrap_or("?")
     );
     let mut s = Session {
@@ -248,7 +248,7 @@ fn serve(
                 Fed::Frame => s.frame(actions),
                 Fed::Resync => {
                     if let Err(e) = s.resync() {
-                        eprintln!("edgepad: resync failed: {e}");
+                        eprintln!("touchrail: resync failed: {e}");
                     }
                 }
             }
@@ -262,7 +262,7 @@ impl Session<'_> {
             return;
         }
         if let Err(e) = self.virt.emit(events) {
-            eprintln!("edgepad: writing to the virtual touchpad: {e}");
+            eprintln!("touchrail: writing to the virtual touchpad: {e}");
         }
     }
 

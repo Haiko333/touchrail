@@ -1,11 +1,11 @@
 [Unit]
-Description=Touchpad edge sliders (edgepad)
-Documentation=https://github.com/Haiko333/edgepad
+Description=Touchpad edge sliders (touchrail)
+Documentation=https://github.com/Haiko333/touchrail
 PartOf=graphical-session.target
 After=graphical-session.target
 
 [Service]
-ExecStart=/usr/bin/edgepad
+ExecStart=/usr/bin/touchrail
 Restart=on-failure
 RestartSec=2
 

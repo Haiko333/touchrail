@@ -27,7 +27,7 @@ fn is_touchpad(dev: &RawDevice) -> bool {
             .is_some_and(|a| a.contains(Abs::ABS_MT_POSITION_X))
 }
 
-/// Devices made through uinput, edgepad's own included, live under /sys/devices/virtual.
+/// Devices made through uinput, touchrail's own included, live under /sys/devices/virtual.
 /// Their name and ids can be identical to a real pad's, their sysfs path cannot.
 fn is_virtual(event_node: &Path) -> bool {
     let Some(name) = event_node.file_name() else {
@@ -86,7 +86,7 @@ impl Pad {
     /// A uinput copy of the pad: same name, ids, properties, keys and axis ranges with
     /// their resolution, so compositor per-device settings and libinput quirks apply.
     // shortcut: phys is not copied because evdev 0.13 encodes UI_SET_PHYS with the wrong
-    // size (EINVAL); nothing edgepad needs matches on it. Copy it once evdev fixes that.
+    // size (EINVAL); nothing touchrail needs matches on it. Copy it once evdev fixes that.
     pub fn clone_virtual(&self) -> io::Result<VirtualDevice> {
         let dev = &self.dev;
         let mut b = VirtualDevice::builder()?
