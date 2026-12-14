@@ -65,13 +65,14 @@ impl Guard {
     }
 }
 
+/// The page words it in the user's language from the kind and the detail.
 fn exec_json(e: &Exec) -> Value {
-    let kind = match e {
-        Exec::Key(_) => "key",
-        Exec::Cmd(_) => "cmd",
-        Exec::Unavailable(_) => "unavailable",
+    let (kind, detail) = match e {
+        Exec::Key(k) => ("key", format!("{k:?}")),
+        Exec::Cmd(c) => ("cmd", c.clone()),
+        Exec::Unavailable(why) => ("unavailable", why.clone()),
     };
-    json!({ "kind": kind, "text": e.describe() })
+    json!({ "kind": kind, "detail": detail })
 }
 
 fn plan_json(plan: &Plan) -> Value {
@@ -197,6 +198,28 @@ fn read_config(req: &mut Request) -> Result<Config, String> {
     Ok(cfg)
 }
 
+/// A page only we can read that sends the browser to `url`, in XDG_RUNTIME_DIR.
+fn write_opener(url: &str) -> Option<std::path::PathBuf> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty())?;
+    let file = std::path::Path::new(&dir).join("touchrail-config.html");
+    let _ = std::fs::remove_file(&file);
+    let html = format!(
+        "<!doctype html><meta charset=utf-8><meta name=referrer content=no-referrer>\
+         <meta http-equiv=refresh content=\"0;url={url}\"><title>touchrail config</title>"
+    );
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(nix::libc::O_NOFOLLOW)
+        .open(&file)
+        .and_then(|mut f| f.write_all(html.as_bytes()))
+        .ok()?;
+    Some(file)
+}
+
 pub fn run(path: &Path) -> Result<(), String> {
     let server = Server::http("127.0.0.1:0").map_err(|e| format!("cannot start the page: {e}"))?;
     let port = server
@@ -215,13 +238,23 @@ pub fn run(path: &Path) -> Result<(), String> {
         "http://127.0.0.1:{port}/?n={}",
         nonce.as_deref().unwrap_or_default()
     );
+    // xdg-open and the browser get a private file's path, not the link: command lines are
+    // readable by every user in /proc, files in XDG_RUNTIME_DIR only by us.
+    let opener = write_opener(&url);
     println!("touchrail config: {url}");
     println!("It stops when you close the page (or press Ctrl+C).");
-    let _ = crate::action::command("xdg-open")
-        .arg(&url)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
+    if let Some(file) = &opener {
+        let _ = crate::action::command("xdg-open")
+            .arg(file)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+    }
+    let forget_opener = || {
+        if let Some(file) = &opener {
+            let _ = std::fs::remove_file(file);
+        }
+    };
 
     let mut env = exec::detect();
     let started = Instant::now();
@@ -232,6 +265,7 @@ pub fn run(path: &Path) -> Result<(), String> {
             None => started.elapsed() > FIRST_OPEN,
         };
         if idle {
+            forget_opener();
             println!("touchrail config: page closed, stopping.");
             return Ok(());
         }
@@ -254,6 +288,7 @@ pub fn run(path: &Path) -> Result<(), String> {
             // The page itself holds nothing secret; only the first visit gets the token.
             let page = if fresh {
                 nonce = None;
+                forget_opener();
                 last_ping = Some(Instant::now());
                 PAGE.replace(TOKEN_SLOT, &guard.token)
             } else {
@@ -290,12 +325,12 @@ pub fn run(path: &Path) -> Result<(), String> {
                 let result = read_config(&mut req).and_then(|cfg| save::write(path, &cfg));
                 match result {
                     Ok(()) => {
-                        let message = save::reload_daemon();
+                        let reloaded = save::reload_daemon();
                         env = exec::detect();
                         json_reply(
                             req,
                             200,
-                            &json!({ "ok": true, "message": message, "state": state(path, &env) }),
+                            &json!({ "ok": true, "reloaded": reloaded, "state": state(path, &env) }),
                         );
                     }
                     Err(e) => json_reply(req, 200, &json!({ "ok": false, "error": e })),

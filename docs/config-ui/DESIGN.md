@@ -37,6 +37,15 @@ follows `prefers-color-scheme` and a manual toggle (`data-theme`).
 - **Durations:** 140 ms (hover), 220 ms (state), 900 ms (leader lines on load).
   Easing `cubic-bezier(.2,.7,.2,1)`. No bounce.
 
+## Language
+
+English and French, switched with EN / FR in the header (default: the browser's
+language, remembered). All words live in one `I18N` table in the page; the server
+sends codes (`kind` + `detail`, `reloaded`) rather than sentences. French uses
+*vous*. Validation messages from the daemon's parser stay in English.
+On the drawing, gesture lines use short words (`tap : muet · appui : micro`) so they
+never run into the pad; the panel uses the full names.
+
 ## Layout
 
 - Header: logo, live status (daemon, touchpad, compositor), theme toggle, "Open config.toml".

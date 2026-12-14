@@ -122,16 +122,15 @@ pub fn write(path: &Path, cfg: &Config) -> Result<(), String> {
 }
 
 /// Ask the running daemon to reload: through systemd if it is the service, else with
-/// SIGHUP to the pid the daemon wrote in its lock file. Returns what happened, for the page.
-pub fn reload_daemon() -> String {
-    const DONE: &str = "Saved, touchrail reloaded.";
+/// SIGHUP to the pid the daemon wrote in its lock file. Returns whether a daemon reloaded.
+pub fn reload_daemon() -> bool {
     let systemd = crate::action::command("systemctl")
         .args(["--user", "reload", "touchrail.service"])
         .stderr(std::process::Stdio::null())
         .status()
         .is_ok_and(|s| s.success());
     if systemd {
-        return DONE.into();
+        return true;
     }
     // The lock is held only while a daemon runs, and that daemon wrote its pid in it.
     let pid = matches!(crate::lock(), Ok(None))
@@ -142,12 +141,7 @@ pub fn reload_daemon() -> String {
     let is_touchrail = |pid: i32| {
         std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|c| c.trim() == "touchrail")
     };
-    match pid {
-        Some(pid) if is_touchrail(pid) && kill(Pid::from_raw(pid), Signal::SIGHUP).is_ok() => {
-            DONE.into()
-        }
-        _ => "Saved. touchrail is not running: start it to use the new config.".into(),
-    }
+    pid.is_some_and(|pid| is_touchrail(pid) && kill(Pid::from_raw(pid), Signal::SIGHUP).is_ok())
 }
 
 #[cfg(test)]

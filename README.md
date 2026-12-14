@@ -210,7 +210,7 @@ in a corner, stays an ordinary touch. Physical clicks in the corners never chang
 touchrail config
 ```
 
-opens a local page in your browser: the touchpad drawn to scale, each rail and corner
+opens a local page in your browser, in English or French: the touchpad drawn to scale, each rail and corner
 with what it does, and what every action will run on this machine. Click a rail, an
 edge or a corner to change it, then **Apply**: touchrail validates the config, writes
 `config.toml` while keeping your comments, and reloads the daemon.
