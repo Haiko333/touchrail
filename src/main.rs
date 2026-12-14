@@ -1,8 +1,10 @@
 mod action;
+mod catalog;
 mod config;
 mod daemon;
 mod device;
 mod doctor;
+mod exec;
 mod gesture;
 mod mirror;
 

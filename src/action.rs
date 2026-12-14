@@ -1,10 +1,11 @@
-//! Shell commands run by zones.
+//! Running what gestures trigger: key presses and shell commands.
 //!
 //! Each zone runs one command at a time, so `+` and `-` can never finish out of order.
 //! Steps that arrive meanwhile are queued as a net count. A command that reads
 //! `$TOUCHRAIL_STEPS` gets the whole queue in one run; any other runs once per step.
+//! Keys are pressed at once, once per step.
 
-use crate::config::Zone;
+use crate::exec::{Exec, Keyboard, Plan};
 use nix::sys::signal::{SigSet, SigmaskHow, sigprocmask};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
@@ -32,6 +33,7 @@ struct Queue {
 pub struct Actions {
     zones: Vec<Queue>,
     others: Vec<Running>,
+    keyboard: Option<Keyboard>,
 }
 
 /// Steps to run now (signed) and steps left in the queue.
@@ -43,15 +45,12 @@ fn take(pending: i32, coalesce: bool) -> (i32, i32) {
     }
 }
 
-fn spawn(cmd: &str, steps: i32) -> Option<Running> {
-    let mut command = Command::new("sh");
-    command
-        .arg("-c")
-        .arg(cmd)
-        .env(STEPS_VAR, steps.abs().to_string())
-        .stdin(Stdio::null());
-    // The daemon blocks SIGTERM and friends to read them from a signalfd; commands must
-    // not inherit that, or stopping the service would wait for them to time out.
+/// A command for a child process that starts with no blocked signals. The daemon blocks
+/// SIGTERM and friends to read them from a signalfd; children must not inherit that, or
+/// stopping the service would wait for them to time out.
+pub fn command(program: &str) -> Command {
+    let mut command = Command::new(program);
+    command.stdin(Stdio::null());
     // SAFETY: sigprocmask is async-signal-safe, as required between fork and exec.
     unsafe {
         command.pre_exec(|| {
@@ -59,7 +58,15 @@ fn spawn(cmd: &str, steps: i32) -> Option<Running> {
             Ok(())
         });
     }
-    let child = command.spawn();
+    command
+}
+
+fn spawn(cmd: &str, steps: i32) -> Option<Running> {
+    let child = command("sh")
+        .arg("-c")
+        .arg(cmd)
+        .env(STEPS_VAR, steps.abs().to_string())
+        .spawn();
     match child {
         Ok(child) => Some(Running {
             child,
@@ -105,9 +112,34 @@ impl Actions {
         self.zones[zone].pending += if up { 1 } else { -1 };
     }
 
-    /// Run a one-off command (a zone's cmd_tap) right away.
-    pub fn run(&mut self, cmd: &str) {
-        self.others.extend(spawn(cmd, 1));
+    /// Create the virtual keyboard if the plan presses keys. It is made ahead of time: the
+    /// desktop needs a moment to pick up a new device, and a key sent before that is lost.
+    pub fn prepare(&mut self, plan: &Plan) {
+        if plan.has_actions && self.keyboard.is_none() {
+            match Keyboard::new() {
+                Ok(k) => self.keyboard = Some(k),
+                Err(e) => eprintln!("touchrail: cannot create the virtual keyboard: {e}"),
+            }
+        }
+    }
+
+    fn press(&mut self, key: evdev::KeyCode, times: u32) {
+        let result = match &mut self.keyboard {
+            Some(k) => k.press(key, times),
+            None => Err(std::io::Error::other("no virtual keyboard")),
+        };
+        if let Err(e) = result {
+            eprintln!("touchrail: cannot press {key:?}: {e}");
+        }
+    }
+
+    /// Run a one-off action (tap, hold, inward swipe, corner) right away.
+    pub fn run(&mut self, exec: &Exec) {
+        match exec {
+            Exec::Key(k) => self.press(*k, 1),
+            Exec::Cmd(cmd) => self.others.extend(spawn(cmd, 1)),
+            Exec::Unavailable(why) => eprintln!("touchrail: action skipped, {why}"),
+        }
     }
 
     /// Drop queued steps, for a config whose zones may no longer match. Commands still
@@ -119,23 +151,31 @@ impl Actions {
     }
 
     /// Reap finished commands and start queued steps on idle zones.
-    pub fn pump(&mut self, zones: &[Zone]) {
+    pub fn pump(&mut self, plan: &Plan) {
         self.others.retain_mut(|c| !done(c));
-        for (q, z) in self.zones.iter_mut().zip(zones) {
+        let mut keys = Vec::new();
+        for (q, z) in self.zones.iter_mut().zip(&plan.zones) {
             if q.running.as_mut().is_some_and(done) {
                 q.running = None;
             }
             if q.running.is_some() || q.pending == 0 {
                 continue;
             }
-            let cmd = if q.pending > 0 {
-                &z.cmd_up
-            } else {
-                &z.cmd_down
-            };
-            let (now, rest) = take(q.pending, cmd.contains(STEPS_VAR));
-            q.pending = rest;
-            q.running = spawn(cmd, now);
+            let exec = if q.pending > 0 { &z.up } else { &z.down };
+            match exec {
+                Exec::Key(k) => keys.push((*k, q.pending.unsigned_abs())),
+                Exec::Cmd(cmd) => {
+                    let (now, rest) = take(q.pending, cmd.contains(STEPS_VAR));
+                    q.running = spawn(cmd, now);
+                    q.pending = rest;
+                    continue;
+                }
+                Exec::Unavailable(why) => eprintln!("touchrail: step skipped, {why}"),
+            }
+            q.pending = 0;
+        }
+        for (key, times) in keys {
+            self.press(key, times);
         }
     }
 }
@@ -144,7 +184,12 @@ impl Actions {
 mod tests {
     use super::*;
     use crate::config::Config;
+    use crate::exec::Env;
     use std::time::{Duration, Instant};
+
+    fn plan(cfg: &str) -> Plan {
+        Plan::new(&Config::parse(cfg).unwrap(), &Env::default())
+    }
 
     #[test]
     fn commands_start_with_no_blocked_signals() {
@@ -159,7 +204,7 @@ mod tests {
 
     #[test]
     fn clear_keeps_running_commands_for_reaping() {
-        let zones = Config::parse(crate::config::DEFAULT_CONFIG).unwrap().zones;
+        let zones = plan(crate::config::DEFAULT_CONFIG);
         let mut a = Actions::default();
         a.zones.push(Queue {
             pending: 3,
@@ -173,6 +218,19 @@ mod tests {
     }
 
     #[test]
+    fn unavailable_steps_are_dropped_not_queued_forever() {
+        // Outside Hyprland, the built-in workspace action has no way to run.
+        let p = plan(
+            "[[zone]]\nedge = \"top\"\nwidth_percent = 8.0\nstep_distance_percent = 4.0\naction = \"workspace\"\n",
+        );
+        let mut a = Actions::default();
+        a.step(0, true);
+        a.pump(&p);
+        assert_eq!(a.zones[0].pending, 0);
+        assert!(a.zones[0].running.is_none());
+    }
+
+    #[test]
     fn take_merges_only_commands_that_read_the_step_count() {
         assert_eq!(take(3, true), (3, 0));
         assert_eq!(take(-2, true), (-2, 0));
@@ -180,7 +238,7 @@ mod tests {
         assert_eq!(take(-2, false), (-1, -1));
     }
 
-    fn run_until_idle(a: &mut Actions, zones: &[Zone]) {
+    fn run_until_idle(a: &mut Actions, zones: &Plan) {
         let start = Instant::now();
         loop {
             a.pump(zones);
@@ -207,7 +265,7 @@ mod tests {
              cmd_down = \"echo down >> {0}\"\n",
             log.display()
         );
-        let zones = Config::parse(&cfg).unwrap().zones;
+        let zones = plan(&cfg);
         let mut a = Actions::default();
 
         a.step(0, true);

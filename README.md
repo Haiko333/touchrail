@@ -2,6 +2,7 @@
 
 Turn the edges of your Linux touchpad into sliders. Slide along the left edge for
 volume, along the right edge for brightness, or bind any edge to any shell command.
+It works the same on KDE Plasma, GNOME, Hyprland, Sway and other desktops.
 Everywhere else, the touchpad works exactly as before: pointer, clicks, two-finger
 scroll and your compositor's gestures.
 
@@ -9,7 +10,11 @@ scroll and your compositor's gestures.
 > *Demo GIF coming soon.*
 
 - **Sliders and swipes** on the left, right, top and bottom edges, with optional
-  acceleration and an optional command on a tap.
+  acceleration, plus taps, holds and inward swipes on rails, and taps in corners.
+- **Built-in actions that work everywhere.** `action = "volume"` presses your
+  keyboard's volume keys, so every desktop applies it with its own on-screen
+  display. On Hyprland, keys you have not bound fall back to `wpctl`, `brightnessctl`,
+  `playerctl` or `hyprctl`.
 - **No cursor jump while you slide.** touchrail grabs the touchpad and replays every
   other touch through an identical virtual touchpad, so the desktop never sees the
   finger that is on a rail.
@@ -133,8 +138,8 @@ exec touchrail
 ## Configuration
 
 The config lives in `~/.config/touchrail/config.toml`. It is written with the defaults
-below on first run. Distances are **percentages of the touchpad surface**, so a config
-works on any touchpad size.
+below on first run, and those defaults work on any desktop. Distances are
+**percentages of the touchpad surface**, so a config works on any touchpad size.
 
 ```toml
 threshold_percent = 3.0      # travel along the edge before a rail takes the finger
@@ -144,65 +149,143 @@ dead_corner_percent = 10.0   # rails never start in the first/last 10% of their 
 edge = "left"                # left | right | top | bottom
 width_percent = 8.0          # how far the rail reaches into the pad
 step_distance_percent = 4.0  # one step every 4% of travel
-cmd_up = "wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ $((5 * TOUCHRAIL_STEPS))%+"
-cmd_down = "wpctl set-volume @DEFAULT_AUDIO_SINK@ $((5 * TOUCHRAIL_STEPS))%-"
+action = "volume"
 
 [[zone]]
 edge = "right"
 width_percent = 8.0
 step_distance_percent = 4.0
-cmd_up = "brightnessctl -q set $((5 * TOUCHRAIL_STEPS))%+"
-cmd_down = "brightnessctl -q --min-value=1% set $((5 * TOUCHRAIL_STEPS))%-"
+action = "brightness"
 ```
+
+### Rails
+
+| Key | Default | Meaning |
+|---|---|---|
+| `edge` | required | `left`, `right`, `top` or `bottom`. |
+| `action` | — | A [built-in action](#built-in-actions) for sliding: `volume`, `brightness`, `keyboard_backlight`, `track`, `workspace`. |
+| `cmd_up`, `cmd_down` | — | Your own commands instead of `action`. Up on left/right edges, right on top/bottom edges. |
+| `mode` | `"slider"` | `"slider"`: one step every `step_distance_percent`. `"swipe"`: one step when the finger has travelled `step_distance_percent`, then nothing until it lifts. |
+| `width_percent` | required | Width of the rail, from the edge. |
+| `step_distance_percent` | required | Travel per step (slider) or to trigger (swipe). |
+| `acceleration` | `0.0` | Sliders only, `0` to `10`. Fast slides count extra steps, up to `1 + 3 × acceleration` times. |
+| `from_percent`, `to_percent` | whole edge | The part of the edge the rail covers, from the top (left/right edges) or from the left (top/bottom edges). Two rails can share an edge. Default: the edge minus its dead corners. |
+| `tap` / `cmd_tap` | none | A short tap on the rail. Without it, the tap clicks as usual. |
+| `hold` / `cmd_hold` | none | The finger resting 0.6 s on the rail without moving. |
+| `swipe_in` / `cmd_swipe_in` | none | A quick move from the rail into the pad: 20% of the pad within 0.25 s. Slower moves stay pointer moves. |
+
+`tap`, `hold` and `swipe_in` take `mute`, `mic_mute`, `play_pause`, `next_track` or
+`previous_track`; their `cmd_` versions take a command.
+
+### Corners
+
+```toml
+[[corner]]
+position = "top-left"   # top-left | top-right | bottom-left | bottom-right
+tap = "play_pause"      # or cmd_tap = "..."
+```
+
+A short tap in a corner runs its action. Corners are `dead_corner_percent` of the
+pad's width and height. A corner without an entry, and any touch that rests or moves
+in a corner, stays an ordinary touch. Physical clicks in the corners never change.
+
+### Global settings
 
 | Key | Default | Meaning |
 |---|---|---|
 | `device` | auto | `/dev/input/...` path, or part of the device name. Auto picks the built-in touchpad. |
 | `threshold_percent` | `3.0` | Travel along the edge before the rail takes over. Shorter moves and taps stay normal touches. |
-| `dead_corner_percent` | `10.0` | Rails do not start this close to either end of their edge, so corner clicks keep working. |
-| `edge` | required | `left`, `right`, `top` or `bottom`. |
-| `mode` | `"slider"` | `"slider"` runs a command every step. `"swipe"` runs one command when the finger has travelled `step_distance_percent`. |
-| `width_percent` | required | Width of the rail, from the edge. |
-| `step_distance_percent` | required | Travel per step (slider) or to trigger (swipe). |
-| `acceleration` | `0.0` | Sliders only, `0` to `10`. Fast slides count extra steps, up to `1 + 3 × acceleration` times. |
-| `cmd_up`, `cmd_down` | required | Up on left/right edges, right on top/bottom edges. |
-| `cmd_tap` | none | Runs on a short tap in the rail. Without it, a tap clicks as usual. |
+| `dead_corner_percent` | `10.0` | Rails do not start this close to either end of their edge, so corner clicks keep working. Also the size of `[[corner]]` areas. |
 
-**How commands run.** Commands run with `sh -c`, one at a time per zone, so a
-`+5%` and a `-5%` never finish out of order. Steps you make while a command is
-running are merged, and the next run receives their number in `$TOUCHRAIL_STEPS`.
-A command that does not mention `TOUCHRAIL_STEPS` simply runs once per step.
-A zone command still running after 10 seconds is killed, so one hung command cannot
-block its rail.
+### Built-in actions
+
+| Action | Use | Key pressed | Hyprland fallback when the key is not bound |
+|---|---|---|---|
+| `volume` | rail | Volume Up / Down | `wpctl` |
+| `brightness` | rail | Brightness Up / Down | `brightnessctl` |
+| `keyboard_backlight` | rail | Keyboard Backlight Up / Down | `brightnessctl -d *kbd_backlight*` |
+| `track` | rail | Next / Previous Song | `playerctl` |
+| `workspace` | rail | — | `hyprctl dispatch` (Lua or classic config) |
+| `mute`, `mic_mute` | tap, hold, swipe in, corner | Mute, Mic Mute | `wpctl` |
+| `play_pause`, `next_track`, `previous_track` | tap, hold, swipe in, corner | Play, Next, Previous | `playerctl` |
+
+touchrail presses the same media keys as a laptop keyboard, through a small virtual
+keyboard called *touchrail media keys*. Your desktop then does what it does for those
+keys: it changes the volume or brightness and shows its own on-screen display.
+
+- **KDE Plasma, GNOME, Cinnamon, XFCE…** handle media keys out of the box. The step
+  size is the desktop's own, usually 5%.
+- **Hyprland:** touchrail reads `hyprctl binds`. It presses the keys you have bound
+  (so a rail does exactly what your keyboard key does) and runs the fallback command
+  for the others. `workspace` only exists here.
+- **Sway, niri and other compositors** need media-key binds in their config, as
+  for a physical keyboard. Without them, use `cmd_up` / `cmd_down`.
+
+`touchrail doctor` lists what every action will do on your machine.
+
+### Commands
+
+Commands run with `sh -c`, one at a time per rail, so a `+5%` and a `-5%` never finish
+out of order. Steps you make while a command is running are merged, and the next run
+receives their number in `$TOUCHRAIL_STEPS`. A command that does not mention
+`TOUCHRAIL_STEPS` simply runs once per step. A rail command still running after 10
+seconds is killed, so one hung command cannot block its rail.
 
 Apply changes with `systemctl --user reload touchrail` (or `kill -HUP`). An invalid
 file is reported in the log and the running config stays in place. Check a file
 without touching the daemon with `touchrail check-config`.
 
-### Examples
+Avoid rails on the **bottom edge of a clickpad**: it is where you press to click. A
+click always cancels a rail, but the rail would take the finger that you rest there
+before you press.
+
+### Recipes
 
 ```toml
-# Mute with a tap on the volume rail.
-cmd_tap = "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
-
 # Media on the top edge: swipe right/left for next/previous, tap to play or pause.
 [[zone]]
 edge = "top"
 mode = "swipe"
 width_percent = 6.0
 step_distance_percent = 15.0
-cmd_up = "playerctl next"
-cmd_down = "playerctl previous"
-cmd_tap = "playerctl play-pause"
+action = "track"
+tap = "play_pause"
 
-# Use your shell's on-screen display, for example DankMaterialShell:
+# Mute with a tap on the volume rail, the microphone with a hold.
+tap = "mute"
+hold = "mic_mute"
+
+# Volume on the upper half of the left edge, microphone on the lower half.
+[[zone]]
+edge = "left"
+width_percent = 8.0
+step_distance_percent = 4.0
+to_percent = 50.0
+action = "volume"
+
+[[zone]]
+edge = "left"
+width_percent = 8.0
+step_distance_percent = 4.0
+from_percent = 50.0
+cmd_up = "wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SOURCE@ $((5 * TOUCHRAIL_STEPS))%+"
+cmd_down = "wpctl set-volume @DEFAULT_AUDIO_SOURCE@ $((5 * TOUCHRAIL_STEPS))%-"
+
+# Hyprland: switch workspaces along the top edge, one step per 12% of travel.
+[[zone]]
+edge = "top"
+width_percent = 6.0
+step_distance_percent = 12.0
+action = "workspace"
+
+# Seek in the playing video or song, 5 seconds per step.
+cmd_up = "playerctl position $((5 * TOUCHRAIL_STEPS))+"
+cmd_down = "playerctl position $((5 * TOUCHRAIL_STEPS))-"
+
+# Use your shell's on-screen display with its own step, for example DankMaterialShell:
 cmd_up = "dms ipc call audio increment $((5 * TOUCHRAIL_STEPS))"
 cmd_down = "dms ipc call audio decrement $((5 * TOUCHRAIL_STEPS))"
 ```
-
-Avoid rails on the **bottom edge of a clickpad**: it is where you press to click. A
-click always cancels a rail, but the rail would take the finger that you rest there
-before you press.
 
 ## Calibrate
 
@@ -231,7 +314,7 @@ Press Ctrl+C when done, then `systemctl --user start touchrail`.
 | Command | What it does |
 |---|---|
 | `touchrail` | Run the daemon (what the service does). `--debug` prints positions and steps. |
-| `touchrail doctor` | Check the config, permissions, uinput, the touchpad, the service and each command. |
+| `touchrail doctor` | Check the config, permissions, uinput, the touchpad, the service, and what each action does on this machine. |
 | `touchrail devices` | List the touchpads the kernel sees, with access and type. |
 | `touchrail check-config` | Validate the config and exit. |
 

@@ -1,3 +1,4 @@
+use crate::catalog::{OnceAction, PairAction};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
@@ -23,6 +24,20 @@ pub enum Mode {
     Swipe,
 }
 
+/// What a slider or swipe does: a built-in action, or a pair of shell commands.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pair {
+    Action(PairAction),
+    Cmd { up: String, down: String },
+}
+
+/// What a tap, a hold, an inward swipe or a corner does.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Once {
+    Action(OnceAction),
+    Cmd(String),
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Zone {
@@ -34,10 +49,36 @@ pub struct Zone {
     /// Sliders only: 0 keeps one step per distance, higher values add steps on fast moves.
     #[serde(default)]
     pub acceleration: f64,
-    pub cmd_up: String,
-    pub cmd_down: String,
-    /// Runs on a short tap in the zone. Unset, the tap clicks as usual.
-    pub cmd_tap: Option<String>,
+    /// Where the rail starts and ends along its edge, from the top (left/right edges)
+    /// or from the left (top/bottom edges). Default: the edge minus its dead corners.
+    pub from_percent: Option<f64>,
+    pub to_percent: Option<f64>,
+    action: Option<PairAction>,
+    cmd_up: Option<String>,
+    cmd_down: Option<String>,
+    tap: Option<OnceAction>,
+    cmd_tap: Option<String>,
+    hold: Option<OnceAction>,
+    cmd_hold: Option<String>,
+    swipe_in: Option<OnceAction>,
+    cmd_swipe_in: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Position {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Corner {
+    pub position: Position,
+    tap: Option<OnceAction>,
+    cmd_tap: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -50,7 +91,84 @@ pub struct Config {
     pub dead_corner_percent: f64,
     #[serde(rename = "zone", default)]
     pub zones: Vec<Zone>,
+    #[serde(rename = "corner", default)]
+    pub corners: Vec<Corner>,
 }
+
+/// An action name or a command, never both.
+fn one_of(
+    what: &str,
+    action: Option<OnceAction>,
+    cmd: &Option<String>,
+) -> Result<Option<Once>, String> {
+    match (action, cmd) {
+        (Some(_), Some(_)) => Err(format!("set {what} or cmd_{what}, not both")),
+        (Some(a), None) => Ok(Some(Once::Action(a))),
+        (None, Some(c)) => Ok(Some(Once::Cmd(c.clone()))),
+        (None, None) => Ok(None),
+    }
+}
+
+impl Zone {
+    pub fn pair(&self) -> Pair {
+        match (&self.action, &self.cmd_up, &self.cmd_down) {
+            (Some(a), _, _) => Pair::Action(*a),
+            (None, Some(up), Some(down)) => Pair::Cmd {
+                up: up.clone(),
+                down: down.clone(),
+            },
+            // validate() rejects every other combination.
+            _ => unreachable!("zone without action or commands"),
+        }
+    }
+
+    pub fn tap(&self) -> Option<Once> {
+        one_of("tap", self.tap, &self.cmd_tap).ok().flatten()
+    }
+
+    pub fn hold(&self) -> Option<Once> {
+        one_of("hold", self.hold, &self.cmd_hold).ok().flatten()
+    }
+
+    pub fn swipe_in(&self) -> Option<Once> {
+        one_of("swipe_in", self.swipe_in, &self.cmd_swipe_in)
+            .ok()
+            .flatten()
+    }
+
+    /// The rail's extent along its edge, in percent.
+    pub fn span(&self, dead_corner: f64) -> (f64, f64) {
+        (
+            self.from_percent.unwrap_or(dead_corner),
+            self.to_percent.unwrap_or(100.0 - dead_corner),
+        )
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        match (&self.action, &self.cmd_up, &self.cmd_down) {
+            (Some(_), None, None) | (None, Some(_), Some(_)) => {}
+            (Some(_), _, _) => return Err("set action or cmd_up/cmd_down, not both".into()),
+            _ => return Err("needs action, or both cmd_up and cmd_down".into()),
+        }
+        one_of("tap", self.tap, &self.cmd_tap)?;
+        one_of("hold", self.hold, &self.cmd_hold)?;
+        one_of("swipe_in", self.swipe_in, &self.cmd_swipe_in)?;
+        Ok(())
+    }
+}
+
+impl Corner {
+    pub fn tap(&self) -> Once {
+        // validate() guarantees exactly one of them.
+        one_of("tap", self.tap, &self.cmd_tap)
+            .ok()
+            .flatten()
+            .expect("corner without tap")
+    }
+}
+
+/// Below this, corners would be too small to hit.
+const MIN_CORNER: f64 = 3.0;
 
 fn default_threshold() -> f64 {
     3.0
@@ -96,6 +214,39 @@ impl Config {
                 0.0,
                 10.0,
             )?;
+            let (from, to) = z.span(self.dead_corner_percent);
+            in_range(&format!("zone[{i}].from_percent"), from, 0.0, 100.0)?;
+            in_range(&format!("zone[{i}].to_percent"), to, 0.0, 100.0)?;
+            if from >= to {
+                return Err(format!("zone[{i}]: from_percent must be below to_percent"));
+            }
+            z.validate().map_err(|e| format!("zone[{i}]: {e}"))?;
+        }
+        if !self.corners.is_empty() && self.dead_corner_percent < MIN_CORNER {
+            return Err(format!(
+                "[[corner]] needs dead_corner_percent >= {MIN_CORNER}: it is the corners' size"
+            ));
+        }
+        for (i, a) in self.zones.iter().enumerate() {
+            for (j, b) in self.zones.iter().enumerate().skip(i + 1) {
+                let (a0, a1) = a.span(self.dead_corner_percent);
+                let (b0, b1) = b.span(self.dead_corner_percent);
+                if a.edge == b.edge && a0 < b1 && b0 < a1 {
+                    return Err(format!(
+                        "zone[{i}] and zone[{j}] overlap on the same edge: set from_percent/to_percent"
+                    ));
+                }
+            }
+        }
+        for (i, c) in self.corners.iter().enumerate() {
+            if self.corners[..i].iter().any(|d| d.position == c.position) {
+                return Err(format!("corner[{i}]: two corners at {:?}", c.position));
+            }
+            match one_of("tap", c.tap, &c.cmd_tap) {
+                Ok(Some(_)) => {}
+                Ok(None) => return Err(format!("corner[{i}]: needs tap or cmd_tap")),
+                Err(e) => return Err(format!("corner[{i}]: {e}")),
+            }
         }
         Ok(())
     }
@@ -138,10 +289,11 @@ mod tests {
         let c = Config::parse(DEFAULT_CONFIG).unwrap();
         assert_eq!(c.zones.len(), 2);
         assert_eq!(c.zones[0].edge, Edge::Left);
-        assert!(c.zones[0].cmd_up.contains("wpctl"));
+        assert_eq!(c.zones[0].pair(), Pair::Action(PairAction::Volume));
         assert_eq!(c.zones[1].edge, Edge::Right);
-        assert!(c.zones[1].cmd_up.contains("brightnessctl"));
+        assert_eq!(c.zones[1].pair(), Pair::Action(PairAction::Brightness));
         assert_eq!(c.device, None);
+        assert!(c.corners.is_empty());
     }
 
     #[test]
@@ -161,11 +313,69 @@ mod tests {
         let c = Config::parse(DEFAULT_CONFIG).unwrap();
         assert_eq!(c.zones[0].mode, Mode::Slider);
         assert_eq!(c.zones[0].acceleration, 0.0);
-        assert_eq!(c.zones[0].cmd_tap, None);
+        assert_eq!(c.zones[0].tap(), None);
+        assert_eq!(c.zones[0].span(10.0), (10.0, 90.0));
         let swipe = "[[zone]]\nedge = \"top\"\nmode = \"swipe\"\nwidth_percent = 5.0\nstep_distance_percent = 10.0\ncmd_up = \"a\"\ncmd_down = \"b\"\ncmd_tap = \"c\"\n";
         let c = Config::parse(swipe).unwrap();
         assert_eq!(c.zones[0].mode, Mode::Swipe);
-        assert_eq!(c.zones[0].cmd_tap.as_deref(), Some("c"));
+        assert_eq!(c.zones[0].tap(), Some(Once::Cmd("c".into())));
+    }
+
+    const ZONE: &str =
+        "[[zone]]\nedge = \"left\"\nwidth_percent = 5.0\nstep_distance_percent = 4.0\n";
+
+    #[test]
+    fn zone_needs_an_action_or_both_commands() {
+        assert!(Config::parse(&format!("{ZONE}action = \"volume\"")).is_ok());
+        assert!(Config::parse(&format!("{ZONE}cmd_up = \"a\"\ncmd_down = \"b\"")).is_ok());
+        assert!(Config::parse(ZONE).is_err());
+        assert!(Config::parse(&format!("{ZONE}cmd_up = \"a\"")).is_err());
+        assert!(Config::parse(&format!("{ZONE}action = \"volume\"\ncmd_up = \"a\"")).is_err());
+        assert!(Config::parse(&format!("{ZONE}action = \"loudness\"")).is_err());
+    }
+
+    #[test]
+    fn gestures_take_an_action_or_a_command_not_both() {
+        let ok = format!(
+            "{ZONE}action = \"volume\"\ntap = \"mute\"\ncmd_hold = \"x\"\nswipe_in = \"play_pause\""
+        );
+        let z = &Config::parse(&ok).unwrap().zones[0];
+        assert_eq!(z.tap(), Some(Once::Action(OnceAction::Mute)));
+        assert_eq!(z.hold(), Some(Once::Cmd("x".into())));
+        assert_eq!(z.swipe_in(), Some(Once::Action(OnceAction::PlayPause)));
+        let both = format!("{ZONE}action = \"volume\"\ntap = \"mute\"\ncmd_tap = \"x\"");
+        assert!(Config::parse(&both).is_err());
+    }
+
+    #[test]
+    fn segments_must_be_ordered_and_corners_need_a_tap() {
+        let seg = |from: f64, to: f64| {
+            format!("{ZONE}action = \"volume\"\nfrom_percent = {from}\nto_percent = {to}")
+        };
+        let c = Config::parse(&seg(10.0, 50.0)).unwrap();
+        assert_eq!(c.zones[0].span(10.0), (10.0, 50.0));
+        assert!(Config::parse(&seg(50.0, 50.0)).is_err());
+        assert!(Config::parse(&seg(-1.0, 50.0)).is_err());
+
+        let corner = "[[corner]]\nposition = \"top-left\"\ntap = \"play_pause\"";
+        let c = Config::parse(corner).unwrap();
+        assert_eq!(c.corners[0].position, Position::TopLeft);
+        assert_eq!(c.corners[0].tap(), Once::Action(OnceAction::PlayPause));
+        assert!(Config::parse("[[corner]]\nposition = \"top-left\"").is_err());
+        assert!(Config::parse("[[corner]]\nposition = \"middle\"\ntap = \"mute\"").is_err());
+    }
+
+    #[test]
+    fn rejects_overlapping_rails_duplicate_corners_and_tiny_corners() {
+        let two = format!("{ZONE}action = \"volume\"\n{ZONE}action = \"brightness\"\n");
+        assert!(Config::parse(&two).unwrap_err().contains("overlap"));
+        let split = format!(
+            "{ZONE}action = \"volume\"\nto_percent = 50.0\n{ZONE}action = \"brightness\"\nfrom_percent = 50.0\n"
+        );
+        assert!(Config::parse(&split).is_ok(), "touching is not overlapping");
+        let corner = "[[corner]]\nposition = \"top-left\"\ntap = \"mute\"\n";
+        assert!(Config::parse(&format!("{corner}{corner}")).is_err());
+        assert!(Config::parse(&format!("dead_corner_percent = 0.0\n{corner}")).is_err());
     }
 
     #[test]
