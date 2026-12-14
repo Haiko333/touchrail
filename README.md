@@ -172,6 +172,8 @@ cmd_down = "brightnessctl -q --min-value=1% set $((5 * TOUCHRAIL_STEPS))%-"
 `+5%` and a `-5%` never finish out of order. Steps you make while a command is
 running are merged, and the next run receives their number in `$TOUCHRAIL_STEPS`.
 A command that does not mention `TOUCHRAIL_STEPS` simply runs once per step.
+A zone command still running after 10 seconds is killed, so one hung command cannot
+block its rail.
 
 Apply changes with `systemctl --user reload touchrail` (or `kill -HUP`). An invalid
 file is reported in the log and the running config stays in place. Check a file
@@ -304,6 +306,9 @@ Start with `touchrail doctor`; it names what is missing.
   never sees the touch a rail holds back. A palm that lands on a rail and travels
   along it can still trigger a step. Palm reports from the firmware, the threshold and
   the dead corners keep this rare.
+- **A long press on a rail does nothing.** A touch that rests on a rail for more than
+  180 ms and lifts without moving is held back like a slide that never started. It
+  does not reach the desktop as a click. Shorter taps click (or run `cmd_tap`).
 - **One touchpad** is handled at a time.
 - **Built-in USB touchpads** (rare) are tagged as external on the copy, so libinput
   will not pair disable-while-typing with them.
