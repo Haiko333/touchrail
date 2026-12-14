@@ -1,0 +1,162 @@
+//! The real touchpad (find, grab, read its state) and its virtual twin.
+
+use crate::mirror::{Slot, State};
+use evdev::raw_stream::{self, RawDevice};
+use evdev::uinput::VirtualDevice;
+use evdev::{AbsInfo, AbsoluteAxisCode as Abs, PropType, UinputAbsSetup};
+use std::io;
+use std::os::fd::AsRawFd;
+use std::path::{Path, PathBuf};
+
+nix::ioctl_read_buf!(eviocgmtslots, b'E', 0x0a, i32);
+
+pub struct Pad {
+    pub path: PathBuf,
+    pub dev: RawDevice,
+    pub name: String,
+    /// `(min, max)` of the X and Y axes.
+    pub x: (i32, i32),
+    pub y: (i32, i32),
+    pub slots: usize,
+}
+
+fn is_touchpad(dev: &RawDevice) -> bool {
+    dev.properties().contains(PropType::POINTER)
+        && dev
+            .supported_absolute_axes()
+            .is_some_and(|a| a.contains(Abs::ABS_MT_POSITION_X))
+}
+
+/// Devices made through uinput, edgepad's own included, live under /sys/devices/virtual.
+/// Their name and ids can be identical to a real pad's, their sysfs path cannot.
+fn is_virtual(event_node: &Path) -> bool {
+    let Some(name) = event_node.file_name() else {
+        return true;
+    };
+    std::fs::canonicalize(Path::new("/sys/class/input").join(name))
+        .map_or(true, |p| p.starts_with("/sys/devices/virtual"))
+}
+
+/// The touchpad named by `selector` (a /dev/input path, or part of the device name),
+/// or the first touchpad found.
+pub fn find(selector: Option<&str>) -> io::Result<Option<Pad>> {
+    let mut candidates: Vec<(PathBuf, RawDevice)> = match selector {
+        Some(path) if path.starts_with('/') => {
+            let path = std::fs::canonicalize(path)?;
+            vec![(path.clone(), RawDevice::open(&path)?)]
+        }
+        _ => raw_stream::enumerate().collect(),
+    };
+    candidates.retain(|(path, dev)| {
+        let name_ok = match selector {
+            Some(s) if !s.starts_with('/') => dev.name().is_some_and(|n| n.contains(s)),
+            _ => true,
+        };
+        name_ok && is_touchpad(dev) && !is_virtual(path)
+    });
+    candidates.sort_by(|a, b| a.0.cmp(&b.0));
+    let Some((path, dev)) = candidates.into_iter().next() else {
+        return Ok(None);
+    };
+    let range = |axis: Abs| -> io::Result<(i32, i32)> {
+        let info = dev
+            .get_absinfo()?
+            .find(|(code, _)| *code == axis)
+            .map(|(_, info)| info)
+            .ok_or_else(|| io::Error::other(format!("touchpad has no {axis:?}")))?;
+        Ok((info.minimum(), info.maximum()))
+    };
+    let (x, y) = (
+        range(Abs::ABS_MT_POSITION_X)?,
+        range(Abs::ABS_MT_POSITION_Y)?,
+    );
+    let slots = range(Abs::ABS_MT_SLOT).map_or(1, |(_, max)| max as usize + 1);
+    let name = dev.name().unwrap_or("touchpad").to_string();
+    Ok(Some(Pad {
+        path,
+        dev,
+        name,
+        x,
+        y,
+        slots,
+    }))
+}
+
+impl Pad {
+    /// A uinput copy of the pad: same name, ids, properties, keys and axis ranges with
+    /// their resolution, so compositor per-device settings and libinput quirks apply.
+    // shortcut: phys is not copied because evdev 0.13 encodes UI_SET_PHYS with the wrong
+    // size (EINVAL); nothing edgepad needs matches on it. Copy it once evdev fixes that.
+    pub fn clone_virtual(&self) -> io::Result<VirtualDevice> {
+        let dev = &self.dev;
+        let mut b = VirtualDevice::builder()?
+            .name(&self.name)
+            .input_id(dev.input_id())
+            .with_properties(dev.properties())?;
+        if let Some(keys) = dev.supported_keys() {
+            b = b.with_keys(keys)?;
+        }
+        if let Some(rel) = dev.supported_relative_axes() {
+            b = b.with_relative_axes(rel)?;
+        }
+        if let Some(msc) = dev.misc_properties() {
+            b = b.with_msc(msc)?;
+        }
+        for (code, i) in dev.get_absinfo()? {
+            let info = AbsInfo::new(
+                i.value(),
+                i.minimum(),
+                i.maximum(),
+                i.fuzz(),
+                i.flat(),
+                i.resolution(),
+            );
+            b = b.with_absolute_axis(&UinputAbsSetup::new(code, info))?;
+        }
+        b.build()
+    }
+
+    /// The pad's current state, read from the kernel, and the current slot.
+    pub fn read_state(&self) -> io::Result<(State, usize)> {
+        let dev = &self.dev;
+        let mut state = State {
+            slots: vec![Slot::default(); self.slots],
+            ..State::default()
+        };
+        let pressed = dev.get_key_state()?;
+        for k in dev.supported_keys().into_iter().flatten() {
+            state.keys.insert(k.0, i32::from(pressed.contains(k)));
+        }
+        let mut cur = 0;
+        for (code, info) in dev.get_absinfo()? {
+            if code == Abs::ABS_MT_SLOT {
+                cur = info.value().max(0) as usize;
+            } else if (Abs::ABS_MT_SLOT.0..=0x3e).contains(&code.0) {
+                let mut buf = vec![0i32; self.slots + 1];
+                buf[0] = i32::from(code.0);
+                // SAFETY: EVIOCGMTSLOTS fills at most buf.len() i32 values.
+                unsafe { eviocgmtslots(dev.as_raw_fd(), &mut buf) }?;
+                for (slot, &v) in state.slots.iter_mut().zip(&buf[1..]) {
+                    if code == Abs::ABS_MT_TRACKING_ID {
+                        slot.id = (v >= 0).then_some(v);
+                    } else {
+                        slot.axes.insert(code.0, v);
+                    }
+                }
+            } else {
+                state.abs.insert(code.0, info.value());
+            }
+        }
+        Ok((state, cur))
+    }
+
+    /// Keys the virtual device can send, as raw codes.
+    pub fn key_codes(&self) -> Vec<u16> {
+        self.dev
+            .supported_keys()
+            .into_iter()
+            .flatten()
+            .map(|k| k.0)
+            .collect()
+    }
+}

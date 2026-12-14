@@ -76,7 +76,8 @@ pub struct Gesture {
 
 /// Touches of the real device, in percent of the axis ranges `(min, max)`.
 pub fn touches(state: &State, x: (i32, i32), y: (i32, i32)) -> Vec<Touch> {
-    let pct = |v: i32, (lo, hi): (i32, i32)| f64::from(v - lo) * 100.0 / f64::from((hi - lo).max(1));
+    let pct =
+        |v: i32, (lo, hi): (i32, i32)| f64::from(v - lo) * 100.0 / f64::from((hi - lo).max(1));
     state
         .slots
         .iter()
@@ -159,48 +160,71 @@ impl Gesture {
                 },
                 _ => Phase::Passthrough,
             },
-            Phase::Pending { slot, zone, x0, y0, t0 } => {
-                match self.own_touch(touches, slot, button) {
-                    Err(phase) => {
-                        if phase == Phase::Idle && now_ms.saturating_sub(t0) <= TAP_MAX_MS {
-                            out.effects.push(Effect::Tap { slot });
-                        }
-                        phase
+            Phase::Pending {
+                slot,
+                zone,
+                x0,
+                y0,
+                t0,
+            } => match self.own_touch(touches, slot, button) {
+                Err(phase) => {
+                    if phase == Phase::Idle && now_ms.saturating_sub(t0) <= TAP_MAX_MS {
+                        out.effects.push(Effect::Tap { slot });
                     }
-                    Ok(t) => {
-                        let (along, across) = travel(self.zones[zone].edge, x0, y0, t);
-                        if across.abs() >= self.threshold && across.abs() > along.abs() {
-                            Phase::Passthrough
-                        } else if along.abs() >= self.threshold && along != 0.0 {
-                            out.hidden = Some(slot);
-                            out.effects.push(Effect::Step { zone, up: along > 0.0 });
-                            Phase::Active { slot, zone, x0, y0, anchor: along }
-                        } else {
-                            out.hidden = Some(slot);
-                            self.phase
-                        }
-                    }
+                    phase
                 }
-            }
-            Phase::Active { slot, zone, x0, y0, mut anchor } => {
-                match self.own_touch(touches, slot, button) {
-                    Err(phase) => phase,
-                    Ok(t) => {
-                        let z = &self.zones[zone];
-                        let (along, _) = travel(z.edge, x0, y0, t);
-                        while along - anchor >= z.step {
-                            anchor += z.step;
-                            out.effects.push(Effect::Step { zone, up: true });
-                        }
-                        while anchor - along >= z.step {
-                            anchor -= z.step;
-                            out.effects.push(Effect::Step { zone, up: false });
-                        }
+                Ok(t) => {
+                    let (along, across) = travel(self.zones[zone].edge, x0, y0, t);
+                    if across.abs() >= self.threshold && across.abs() > along.abs() {
+                        Phase::Passthrough
+                    } else if along.abs() >= self.threshold && along != 0.0 {
                         out.hidden = Some(slot);
-                        Phase::Active { slot, zone, x0, y0, anchor }
+                        out.effects.push(Effect::Step {
+                            zone,
+                            up: along > 0.0,
+                        });
+                        Phase::Active {
+                            slot,
+                            zone,
+                            x0,
+                            y0,
+                            anchor: along,
+                        }
+                    } else {
+                        out.hidden = Some(slot);
+                        self.phase
                     }
                 }
-            }
+            },
+            Phase::Active {
+                slot,
+                zone,
+                x0,
+                y0,
+                mut anchor,
+            } => match self.own_touch(touches, slot, button) {
+                Err(phase) => phase,
+                Ok(t) => {
+                    let z = &self.zones[zone];
+                    let (along, _) = travel(z.edge, x0, y0, t);
+                    while along - anchor >= z.step {
+                        anchor += z.step;
+                        out.effects.push(Effect::Step { zone, up: true });
+                    }
+                    while anchor - along >= z.step {
+                        anchor -= z.step;
+                        out.effects.push(Effect::Step { zone, up: false });
+                    }
+                    out.hidden = Some(slot);
+                    Phase::Active {
+                        slot,
+                        zone,
+                        x0,
+                        y0,
+                        anchor,
+                    }
+                }
+            },
         };
         out
     }
@@ -248,7 +272,12 @@ cmd_down = "left"
     }
 
     fn t(x: f64, y: f64) -> Touch {
-        Touch { slot: 0, x, y, palm: false }
+        Touch {
+            slot: 0,
+            x,
+            y,
+            palm: false,
+        }
     }
 
     fn steps(out: &Output) -> Vec<bool> {
@@ -280,7 +309,11 @@ cmd_down = "left"
         assert!(out.effects.is_empty());
 
         let out = g.frame(&[t(4.0, 48.0)], false, 10);
-        assert_eq!((out.hidden, steps(&out)), (Some(0), vec![]), "below threshold");
+        assert_eq!(
+            (out.hidden, steps(&out)),
+            (Some(0), vec![]),
+            "below threshold"
+        );
 
         let out = g.frame(&[t(4.0, 46.5)], false, 20);
         assert_eq!(steps(&out), vec![true], "threshold crossed: first step");
@@ -318,7 +351,13 @@ cmd_down = "left"
 
     #[test]
     fn second_finger_aborts_pending_and_active() {
-        let two = [t(4.0, 40.0), Touch { slot: 1, ..t(50.0, 50.0) }];
+        let two = [
+            t(4.0, 40.0),
+            Touch {
+                slot: 1,
+                ..t(50.0, 50.0)
+            },
+        ];
         let mut g = gesture();
         g.frame(&[t(4.0, 50.0)], false, 0);
         assert_eq!(g.frame(&two, false, 10).hidden, None);
@@ -342,7 +381,10 @@ cmd_down = "left"
 
     #[test]
     fn palm_never_starts_and_aborts_a_zone() {
-        let palm = Touch { palm: true, ..t(4.0, 50.0) };
+        let palm = Touch {
+            palm: true,
+            ..t(4.0, 50.0)
+        };
         let mut g = gesture();
         assert_eq!(g.frame(&[palm], false, 0).hidden, None);
 
@@ -366,7 +408,10 @@ cmd_down = "left"
         let mut g = gesture();
         g.frame(&[t(4.0, 50.0)], false, 0);
         g.frame(&[t(4.0, 40.0)], false, 10);
-        assert!(g.frame(&[], false, 20).effects.is_empty(), "no tap after a swipe");
+        assert!(
+            g.frame(&[], false, 20).effects.is_empty(),
+            "no tap after a swipe"
+        );
     }
 
     #[test]
@@ -411,6 +456,14 @@ cmd_down = "left"
         evs.push(abs(Abs::ABS_MT_TOOL_TYPE.0, MT_TOOL_PALM));
         feed(&mut m, &evs);
         let ts = touches(m.real(), (0, 1000), (0, 1000));
-        assert_eq!(ts, vec![Touch { slot: 0, x: 25.0, y: 50.0, palm: true }]);
+        assert_eq!(
+            ts,
+            vec![Touch {
+                slot: 0,
+                x: 25.0,
+                y: 50.0,
+                palm: true
+            }]
+        );
     }
 }

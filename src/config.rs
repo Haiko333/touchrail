@@ -61,7 +61,12 @@ impl Config {
         in_range("threshold_percent", self.threshold_percent, 0.0, 100.0)?;
         in_range("dead_corner_percent", self.dead_corner_percent, 0.0, 49.0)?;
         for (i, z) in self.zones.iter().enumerate() {
-            in_range(&format!("zone[{i}].width_percent"), z.width_percent, 0.1, 50.0)?;
+            in_range(
+                &format!("zone[{i}].width_percent"),
+                z.width_percent,
+                0.1,
+                50.0,
+            )?;
             in_range(
                 &format!("zone[{i}].step_distance_percent"),
                 z.step_distance_percent,

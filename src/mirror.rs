@@ -99,7 +99,11 @@ impl Mirror {
                 self.dropping = true;
                 self.extra.clear();
             } else if code == SynchronizationCode::SYN_REPORT.0 {
-                let fed = if self.dropping { Fed::Resync } else { Fed::Frame };
+                let fed = if self.dropping {
+                    Fed::Resync
+                } else {
+                    Fed::Frame
+                };
                 self.dropping = false;
                 return fed;
             }
@@ -347,7 +351,10 @@ pub(crate) mod tests {
         assert_eq!(tuples(&out), tuples(&down));
 
         feed(&mut m, &[abs(X, 110)]);
-        assert_eq!(tuples(&m.frame(None, None)), tuples(&[abs(SLOT, 0), abs(X, 110)]));
+        assert_eq!(
+            tuples(&m.frame(None, None)),
+            tuples(&[abs(SLOT, 0), abs(X, 110)])
+        );
     }
 
     #[test]
