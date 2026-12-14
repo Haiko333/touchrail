@@ -54,6 +54,21 @@ pub enum OnceAction {
     PlayPause,
     NextTrack,
     PreviousTrack,
+    KeyboardBacklightToggle,
+    CapsLock,
+    NumLock,
+    Screenshot,
+    LockScreen,
+}
+
+impl PairAction {
+    pub const ALL: [PairAction; 5] = [
+        PairAction::Volume,
+        PairAction::Brightness,
+        PairAction::KeyboardBacklight,
+        PairAction::Track,
+        PairAction::Workspace,
+    ];
 }
 
 /// How to perform one direction of an action. Fallbacks read `$TOUCHRAIL_STEPS`.
@@ -141,7 +156,24 @@ impl PairAction {
     }
 }
 
+/// Off when it is on, full when it is off: brightnessctl has no toggle of its own.
+const KBD_TOGGLE: &str = "d='*kbd_backlight*'; if [ \"$(brightnessctl -d \"$d\" get)\" -gt 0 ]; \
+                          then brightnessctl -q -d \"$d\" set 0; else brightnessctl -q -d \"$d\" set 100%; fi";
+
 impl OnceAction {
+    pub const ALL: [OnceAction; 10] = [
+        OnceAction::Mute,
+        OnceAction::MicMute,
+        OnceAction::PlayPause,
+        OnceAction::NextTrack,
+        OnceAction::PreviousTrack,
+        OnceAction::KeyboardBacklightToggle,
+        OnceAction::CapsLock,
+        OnceAction::NumLock,
+        OnceAction::Screenshot,
+        OnceAction::LockScreen,
+    ];
+
     pub fn way(self) -> Way {
         let (key, fallback) = match self {
             OnceAction::Mute => (
@@ -164,35 +196,44 @@ impl OnceAction {
                 key(KeyCode::KEY_PREVIOUSSONG, "XF86AudioPrev"),
                 run("playerctl previous", "playerctl"),
             ),
+            OnceAction::KeyboardBacklightToggle => (
+                key(KeyCode::KEY_KBDILLUMTOGGLE, "XF86KbdLightOnOff"),
+                run(KBD_TOGGLE, "brightnessctl"),
+            ),
+            // Lock keys act by themselves, with or without a compositor bind.
+            OnceAction::CapsLock => (key(KeyCode::KEY_CAPSLOCK, "Caps_Lock"), None),
+            OnceAction::NumLock => (key(KeyCode::KEY_NUMLOCK, "Num_Lock"), None),
+            OnceAction::Screenshot => (key(KeyCode::KEY_SYSRQ, "Print"), None),
+            OnceAction::LockScreen => (
+                // KEY_SCREENLOCK in the kernel headers, named KEY_COFFEE by evdev.
+                key(KeyCode::KEY_COFFEE, "XF86ScreenSaver"),
+                run("loginctl lock-session", "loginctl"),
+            ),
         };
         Way { key, fallback }
     }
 }
 
+/// Every program a fallback command needs, to look for on PATH.
+pub fn fallback_tools() -> Vec<&'static str> {
+    let pairs = PairAction::ALL.into_iter().flat_map(|a| {
+        let (up, down) = a.ways();
+        [up.fallback, down.fallback]
+    });
+    let onces = OnceAction::ALL.into_iter().map(|a| a.way().fallback);
+    let mut tools: Vec<_> = pairs.chain(onces).flatten().map(|f| f.needs).collect();
+    tools.sort_unstable();
+    tools.dedup();
+    tools
+}
+
 /// Every key the virtual keyboard must be able to press.
 pub fn all_keys() -> Vec<KeyCode> {
-    use PairAction as P;
-    let pairs = [
-        P::Volume,
-        P::Brightness,
-        P::KeyboardBacklight,
-        P::Track,
-        P::Workspace,
-    ]
-    .into_iter()
-    .flat_map(|a| {
+    let pairs = PairAction::ALL.into_iter().flat_map(|a| {
         let (up, down) = a.ways();
         [up.key, down.key]
     });
-    let onces = [
-        OnceAction::Mute,
-        OnceAction::MicMute,
-        OnceAction::PlayPause,
-        OnceAction::NextTrack,
-        OnceAction::PreviousTrack,
-    ]
-    .into_iter()
-    .map(|a| a.way().key);
+    let onces = OnceAction::ALL.into_iter().map(|a| a.way().key);
     let mut keys: Vec<KeyCode> = pairs.chain(onces).flatten().map(|k| k.code).collect();
     keys.sort_by_key(|k| k.0);
     keys.dedup();
@@ -205,17 +246,23 @@ mod tests {
 
     #[test]
     fn every_action_has_a_way_to_run_in_each_direction() {
-        for a in [
-            PairAction::Volume,
-            PairAction::Brightness,
-            PairAction::KeyboardBacklight,
-            PairAction::Track,
-            PairAction::Workspace,
-        ] {
+        for a in PairAction::ALL {
             let (up, down) = a.ways();
             for w in [up, down] {
                 assert!(w.key.is_some() || w.fallback.is_some(), "{}", a.name());
             }
+        }
+        for a in OnceAction::ALL {
+            let w = a.way();
+            assert!(w.key.is_some() || w.fallback.is_some(), "{a:?}");
+        }
+    }
+
+    #[test]
+    fn every_fallback_tool_is_looked_for() {
+        let tools = fallback_tools();
+        for t in ["wpctl", "brightnessctl", "playerctl", "hyprctl", "loginctl"] {
+            assert!(tools.contains(&t), "{t}");
         }
     }
 

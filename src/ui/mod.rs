@@ -82,48 +82,38 @@ fn plan_json(plan: &Plan) -> Value {
             "up": exec_json(&z.up), "down": exec_json(&z.down),
             "tap": opt(&z.tap), "hold": opt(&z.hold), "swipe_in": opt(&z.swipe_in),
         })).collect::<Vec<_>>(),
-        "corners": plan.corners.iter().map(exec_json).collect::<Vec<_>>(),
+        "corners": plan.corners.iter().map(|c| json!({
+            "tap": opt(&c.tap), "hold": opt(&c.hold),
+        })).collect::<Vec<_>>(),
     })
 }
 
 /// How every built-in action would run here, for the page's menus.
 fn actions_json(env: &Env) -> Value {
     use crate::catalog::{OnceAction as O, PairAction as P};
-    let pairs: serde_json::Map<String, Value> = [
-        P::Volume,
-        P::Brightness,
-        P::KeyboardBacklight,
-        P::Track,
-        P::Workspace,
-    ]
-    .into_iter()
-    .map(|a| {
-        let (up, down) = a.ways();
-        let (up, down) = (exec::resolve(env, up), exec::resolve(env, down));
-        (
-            a.name().to_string(),
-            json!({ "up": exec_json(&up), "down": exec_json(&down) }),
-        )
-    })
-    .collect();
-    let onces: serde_json::Map<String, Value> = [
-        O::Mute,
-        O::MicMute,
-        O::PlayPause,
-        O::NextTrack,
-        O::PreviousTrack,
-    ]
-    .into_iter()
-    .map(|a| {
-        let name = serde_json::to_value(a).ok();
-        let name = name
-            .as_ref()
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        (name, exec_json(&exec::resolve(env, a.way())))
-    })
-    .collect();
+    let pairs: serde_json::Map<String, Value> = P::ALL
+        .into_iter()
+        .map(|a| {
+            let (up, down) = a.ways();
+            let (up, down) = (exec::resolve(env, up), exec::resolve(env, down));
+            (
+                a.name().to_string(),
+                json!({ "up": exec_json(&up), "down": exec_json(&down) }),
+            )
+        })
+        .collect();
+    let onces: serde_json::Map<String, Value> = O::ALL
+        .into_iter()
+        .map(|a| {
+            let name = serde_json::to_value(a).ok();
+            let name = name
+                .as_ref()
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            (name, exec_json(&exec::resolve(env, a.way())))
+        })
+        .collect();
     json!({ "pair": pairs, "once": onces })
 }
 

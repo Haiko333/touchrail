@@ -9,9 +9,6 @@ use evdev::{AttributeSet, BusType, EventType, InputEvent, InputId, KeyCode};
 use std::collections::HashSet;
 use std::io;
 
-/// Programs the fallback commands rely on.
-const TOOLS: [&str; 4] = ["wpctl", "brightnessctl", "playerctl", "hyprctl"];
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum Exec {
     Key(KeyCode),
@@ -98,8 +95,8 @@ pub fn detect() -> Env {
     } else {
         HashSet::new()
     };
-    let tools = TOOLS
-        .iter()
+    let tools = catalog::fallback_tools()
+        .into_iter()
         .filter(|t| on_path(t))
         .map(|t| t.to_string())
         .collect();
@@ -124,6 +121,10 @@ pub fn resolve(env: &Env, way: Way) -> Exec {
     if !env.hyprland {
         return Exec::Unavailable("only built in on Hyprland: use a command here".into());
     }
+    // Keys with no fallback (Caps Lock, Print…) act by themselves: press them anyway.
+    if let (Some(key), None) = (way.key, way.fallback) {
+        return Exec::Key(key.code);
+    }
     match (way.fallback, way.key) {
         (Some(f), _) if env.tools.contains(f.needs) => Exec::Cmd(f.cmd.to_string()),
         (Some(f), Some(k)) => Exec::Unavailable(format!(
@@ -143,10 +144,16 @@ pub struct ZonePlan {
     pub swipe_in: Option<Exec>,
 }
 
+#[derive(Debug, PartialEq)]
+pub struct CornerPlan {
+    pub tap: Option<Exec>,
+    pub hold: Option<Exec>,
+}
+
 /// What every gesture of the config does on this machine.
 pub struct Plan {
     pub zones: Vec<ZonePlan>,
-    pub corners: Vec<Exec>,
+    pub corners: Vec<CornerPlan>,
     /// The config uses a built-in action. The virtual keyboard is then made at once,
     /// even if every key is currently resolved to a command: a reload may switch to keys,
     /// and a keyboard made at that moment would miss its first presses.
@@ -182,14 +189,24 @@ impl Plan {
                 }
             })
             .collect();
-        let corners = cfg.corners.iter().map(|c| once(env, &c.tap())).collect();
+        let corners = cfg
+            .corners
+            .iter()
+            .map(|c| CornerPlan {
+                tap: c.tap().map(|o| once(env, &o)),
+                hold: c.hold().map(|o| once(env, &o)),
+            })
+            .collect();
         let is_action = |o: Option<Once>| matches!(o, Some(Once::Action(_)));
         let has_actions = cfg.zones.iter().any(|z| {
             matches!(z.pair(), Pair::Action(_))
                 || is_action(z.tap())
                 || is_action(z.hold())
                 || is_action(z.swipe_in())
-        }) || cfg.corners.iter().any(|c| is_action(Some(c.tap())));
+        }) || cfg
+            .corners
+            .iter()
+            .any(|c| is_action(c.tap()) || is_action(c.hold()));
         Plan {
             zones,
             corners,
@@ -218,8 +235,12 @@ impl Plan {
                 }
             }
         }
-        for (i, (c, e)) in cfg.corners.iter().zip(&self.corners).enumerate() {
-            out.push((format!("corner[{i}] {:?} tap", c.position), e));
+        for (i, (c, p)) in cfg.corners.iter().zip(&self.corners).enumerate() {
+            for (what, e) in [("tap", &p.tap), ("hold", &p.hold)] {
+                if let Some(e) = e {
+                    out.push((format!("corner[{i}] {:?} {what}", c.position), e));
+                }
+            }
         }
         out
     }
@@ -290,6 +311,20 @@ mod tests {
     }
 
     #[test]
+    fn lock_keys_are_pressed_on_hyprland_even_unbound() {
+        let e = env(true, &[], &[]);
+        assert_eq!(
+            resolve(&e, OnceAction::CapsLock.way()),
+            Exec::Key(KeyCode::KEY_CAPSLOCK)
+        );
+        let kbd = resolve(
+            &env(true, &[], &["brightnessctl"]),
+            OnceAction::KeyboardBacklightToggle.way(),
+        );
+        assert!(matches!(kbd, Exec::Cmd(c) if c.contains("kbd_backlight")));
+    }
+
+    #[test]
     fn workspace_is_built_in_only_on_hyprland() {
         let (next, _) = PairAction::Workspace.ways();
         assert!(matches!(
@@ -325,7 +360,13 @@ mod tests {
         let p = Plan::new(&cfg, &env(false, &[], &[]));
         assert_eq!(p.zones[0].up, Exec::Key(KeyCode::KEY_VOLUMEUP));
         assert_eq!(p.zones[0].tap, Some(Exec::Cmd("t".into())));
-        assert_eq!(p.corners, vec![Exec::Key(KeyCode::KEY_PLAYPAUSE)]);
+        assert_eq!(
+            p.corners,
+            vec![CornerPlan {
+                tap: Some(Exec::Key(KeyCode::KEY_PLAYPAUSE)),
+                hold: None
+            }]
+        );
         assert!(p.has_actions);
         assert_eq!(p.describe(&cfg).len(), 4);
     }

@@ -181,8 +181,9 @@ action = "brightness"
 | `hold` / `cmd_hold` | none | The finger resting 0.6 s on the rail without moving. |
 | `swipe_in` / `cmd_swipe_in` | none | A quick move from the rail into the pad: 20% of the pad within 0.25 s. Slower moves stay pointer moves. |
 
-`tap`, `hold` and `swipe_in` take `mute`, `mic_mute`, `play_pause`, `next_track` or
-`previous_track`; their `cmd_` versions take a command.
+`tap`, `hold` and `swipe_in` take `mute`, `mic_mute`, `play_pause`, `next_track`,
+`previous_track`, `keyboard_backlight_toggle`, `caps_lock`, `num_lock`, `screenshot` or
+`lock_screen`; their `cmd_` versions take a command.
 
 ### Corners
 
@@ -190,9 +191,12 @@ action = "brightness"
 [[corner]]
 position = "top-left"   # top-left | top-right | bottom-left | bottom-right
 tap = "play_pause"      # or cmd_tap = "..."
+hold = "caps_lock"      # optional: the finger resting 0.6 s; or cmd_hold = "..."
 ```
 
-A short tap in a corner runs its action. Corners are `dead_corner_percent` of the
+A short tap in a corner runs its `tap` action, a finger resting 0.6 s its `hold` action;
+a corner needs at least one of them. In a corner with only a hold action, a quick tap
+stays an ordinary click. Corners are `dead_corner_percent` of the
 pad's width and height. A corner without an entry, and any touch that rests or moves
 in a corner, stays an ordinary touch. Physical clicks in the corners never change.
 
@@ -229,6 +233,9 @@ terminal, and stops a few seconds after you close it.
 | `workspace` | rail | — | `hyprctl dispatch` (Lua or classic config) |
 | `mute`, `mic_mute` | tap, hold, swipe in, corner | Mute, Mic Mute | `wpctl` |
 | `play_pause`, `next_track`, `previous_track` | tap, hold, swipe in, corner | Play, Next, Previous | `playerctl` |
+| `keyboard_backlight_toggle` | tap, hold, swipe in, corner | Keyboard Backlight On/Off | `brightnessctl`: off ↔ full |
+| `caps_lock`, `num_lock`, `screenshot` | tap, hold, swipe in, corner | Caps Lock, Num Lock, Print | the key itself, bound or not |
+| `lock_screen` | tap, hold, swipe in, corner | Screen Lock | `loginctl lock-session` (your locker must listen to logind) |
 
 touchrail presses the same media keys as a laptop keyboard, through a small virtual
 keyboard called *touchrail media keys*. Your desktop then does what it does for those

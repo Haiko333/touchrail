@@ -204,10 +204,12 @@ const I18N = {
     freeLabel: e => e === "bottom" ? "Bottom edge — click area" : `${I18N.en.edge[e]} edge — free`,
     freeList: e => e === "bottom" ? "free, your click area" : "free", notUsed: "not used",
     actions: { volume: "Volume", brightness: "Brightness", keyboard_backlight: "Keyboard backlight", track: "Track", workspace: "Workspace" },
-    once: { mute: "Mute", mic_mute: "Mic mute", play_pause: "Play / pause", next_track: "Next track", previous_track: "Previous track" },
+    once: { mute: "Mute", mic_mute: "Mic mute", play_pause: "Play / pause", next_track: "Next track", previous_track: "Previous track",
+      keyboard_backlight_toggle: "Keyboard backlight on / off", caps_lock: "Caps Lock", num_lock: "Num Lock", screenshot: "Screenshot", lock_screen: "Lock the screen" },
     command: "Command", customCommand: "Custom command…", notHere: " (not on this machine)",
     gTap: "tap", gHold: "hold", gSwipe: "swipe in", cmdWord: "command",
-    onceShort: { mute: "mute", mic_mute: "mic", play_pause: "play/pause", next_track: "next", previous_track: "previous" },
+    onceShort: { mute: "mute", mic_mute: "mic", play_pause: "play/pause", next_track: "next", previous_track: "previous",
+      keyboard_backlight_toggle: "kbd light", caps_lock: "caps", num_lock: "num", screenshot: "screenshot", lock_screen: "lock" },
     slideToChange: "slide to change", swipeToTrigger: "swipe to trigger",
     editing: "Editing", slide: "Slide", up: "Up", down: "Down", right: "Right", left: "Left",
     mode: "Mode", slider: "Slider", swipe: "Swipe",
@@ -219,7 +221,7 @@ const I18N = {
     remove: "Remove this rail", freeEdge: "Free edge", addRail: "Add a rail", chooseAction: "Choose an action…",
     clickpadNote: "On a clickpad, this is where you press to click. A rail here would take the finger you rest before clicking.",
     addHintH: "Sliding right runs “up”, sliding left runs “down”.", addHintV: "Sliding up runs “up”, sliding down runs “down”.",
-    cornerCrumb: "Corner", cornerHint: d => `A short tap in this corner. The corner is ${d}% of the width and height (dead corners).`,
+    cornerCrumb: "Corner", cornerHint: d => `A short tap, or a finger resting 0.6 s, in this corner. The corner is ${d}% of the width and height (dead corners).`,
     cornerTooSmall: "Corners need dead corners of at least 3%.",
     noChanges: "No changes", changes: n => `${n} change${n > 1 ? "s" : ""} to apply`, applying: "Applying…", reset: "Reset", apply: "Apply",
     saved: "Saved, touchrail reloaded.", savedIdle: "Saved. touchrail is not running: start it to use the new config.",
@@ -242,10 +244,12 @@ const I18N = {
     freeLabel: e => e === "bottom" ? "Bord bas — zone de clic" : `Bord ${I18N.fr.edge[e]} — libre`,
     freeList: e => e === "bottom" ? "libre, votre zone de clic" : "libre", notUsed: "inutilisé",
     actions: { volume: "Volume", brightness: "Luminosité", keyboard_backlight: "Rétroéclairage clavier", track: "Piste", workspace: "Bureau virtuel" },
-    once: { mute: "Couper le son", mic_mute: "Couper le micro", play_pause: "Lecture / pause", next_track: "Piste suivante", previous_track: "Piste précédente" },
+    once: { mute: "Couper le son", mic_mute: "Couper le micro", play_pause: "Lecture / pause", next_track: "Piste suivante", previous_track: "Piste précédente",
+      keyboard_backlight_toggle: "Rétroéclairage clavier on / off", caps_lock: "Verr. Maj", num_lock: "Verr. Num", screenshot: "Capture d'écran", lock_screen: "Verrouiller l'écran" },
     command: "Commande", customCommand: "Commande personnalisée…", notHere: " (indisponible ici)",
     gTap: "tap", gHold: "appui long", gSwipe: "swipe vers l'intérieur", cmdWord: "commande",
-    onceShort: { mute: "muet", mic_mute: "micro", play_pause: "lecture", next_track: "suivante", previous_track: "précédente" },
+    onceShort: { mute: "muet", mic_mute: "micro", play_pause: "lecture", next_track: "suivante", previous_track: "précédente",
+      keyboard_backlight_toggle: "clavier", caps_lock: "maj", num_lock: "num", screenshot: "capture", lock_screen: "verrou" },
     gHoldShort: "appui", gSwipeShort: "swipe",
     slideToChange: "glisser pour régler", swipeToTrigger: "glisser pour déclencher",
     editing: "Modification", slide: "Glissement", up: "Haut", down: "Bas", right: "Droite", left: "Gauche",
@@ -258,7 +262,7 @@ const I18N = {
     remove: "Supprimer ce rail", freeEdge: "Bord libre", addRail: "Ajouter un rail", chooseAction: "Choisir une action…",
     clickpadNote: "Sur un clickpad, c'est ici que vous appuyez pour cliquer. Un rail ici prendrait le doigt que vous posez avant de cliquer.",
     addHintH: "Glisser vers la droite lance « haut », vers la gauche lance « bas ».", addHintV: "Glisser vers le haut lance « haut », vers le bas lance « bas ».",
-    cornerCrumb: "Coin", cornerHint: d => `Un tap bref dans ce coin. Le coin mesure ${d} % de la largeur et de la hauteur (coins morts).`,
+    cornerCrumb: "Coin", cornerHint: d => `Un tap bref, ou un doigt posé 0,6 s, dans ce coin. Le coin mesure ${d} % de la largeur et de la hauteur (coins morts).`,
     cornerTooSmall: "Les coins demandent des coins morts d'au moins 3 %.",
     noChanges: "Aucun changement", changes: n => `${n} modification${n > 1 ? "s" : ""} à appliquer`, applying: "Application…", reset: "Annuler", apply: "Appliquer",
     saved: "Enregistré, touchrail rechargé.", savedIdle: "Enregistré. touchrail est arrêté : lancez-le pour utiliser la nouvelle config.",
@@ -396,7 +400,15 @@ function target(kind, key, rect, extra, label) {
     onclick: pick, onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } } },
     h("rect", { class: "hit", x: rect.x, y: rect.y, width: Math.max(rect.w, 4), height: Math.max(rect.h, 4), rx: 9 }));
 }
-function cornerAction(c) { const o = once(c, "tap"); return o ? (o.kind === "action" ? T().once[o.value] : T().command) : T().nothing; }
+// "tap: mute · hold: caps" for a corner, in the page's language.
+function cornerLine(c) {
+  const t = T(), parts = [];
+  for (const [k, label] of [["tap", t.gTap], ["hold", t.gHoldShort ?? t.gHold]]) {
+    const o = once(c, k);
+    if (o) parts.push(label + (lang === "fr" ? " : " : ": ") + (o.kind === "action" ? t.onceShort[o.value] : t.cmdWord));
+  }
+  return parts.join(" · ");
+}
 function renderDiagram() {
   const el = document.getElementById("diagram");
   const kids = [h("defs", {}, h("pattern", { id: "hatch", width: 6, height: 6, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" },
@@ -428,8 +440,8 @@ function renderDiagram() {
   }
   for (const pos of CORNERS) {
     const c = (cfg.corner || []).find(c => c.position === pos);
-    kids.push(target("corner", pos, cornerRect(pos), "is-corner" + (c ? " is-set" : ""), T().cornerName(pos) + (c ? ", " + cornerAction(c) : "")));
-    if (c) list.push(h("li", {}, h("span", {}, T().cornerName(pos)), h("span", {}, `${T().gTap} · ${cornerAction(c).toLowerCase()}`)));
+    kids.push(target("corner", pos, cornerRect(pos), "is-corner" + (c ? " is-set" : ""), T().cornerName(pos) + (c ? ", " + cornerLine(c) : "")));
+    if (c) list.push(h("li", {}, h("span", {}, T().cornerName(pos)), h("span", {}, cornerLine(c))));
   }
   kids.push(...leads);
   if (finger) kids.push(finger);
@@ -543,20 +555,26 @@ function cornerPanel(pos) {
   if (!cfg.corner) cfg.corner = [];
   const c = cfg.corner.find(c => c.position === pos);
   const holder = c || { position: pos };
-  const [s, cmd] = onceSelect("corner", holder, "tap", t.nothingCorner, () => {
-    const has = holder.tap || holder.cmd_tap != null;
+  // The corner exists in the config while it has a tap or a hold action.
+  const sync = () => {
+    const has = once(holder, "tap") || once(holder, "hold");
     const i = cfg.corner.findIndex(c => c.position === pos);
     if (has && i < 0) cfg.corner.push(holder);
     if (!has && i >= 0) cfg.corner.splice(i, 1);
     edited(); renderSide();
-  });
+  };
+  const [tapSel, tapCmd] = onceSelect("corner-tap", holder, "tap", once(holder, "hold") ? t.click : t.nothingCorner, sync);
+  const [holdSel, holdCmd] = onceSelect("corner-hold", holder, "hold", t.nothing, sync);
   const i = cfg.corner.findIndex(c => c.position === pos);
   const e = plan && i >= 0 ? plan.corners[i] : null;
   return h("div", { class: "panel" },
     h("div", {}, h("div", { class: "crumb" }, t.cornerCrumb), h("h2", {}, t.cornerName(pos))),
-    field(t.tap, h("div", { class: "field" }, s, cmd), t.cornerHint(cfg.dead_corner_percent)),
+    h("p", { class: "hint" }, t.cornerHint(cfg.dead_corner_percent)),
+    h("div", { class: "gest" },
+      h("span", {}, t.tap), tapSel, tapCmd,
+      h("span", {}, t.hold), holdSel, holdCmd),
     cfg.dead_corner_percent < 3 ? h("p", { class: "note err" }, t.cornerTooSmall) : null,
-    e ? resolveLines([[t.gTap, e]]) : null);
+    e ? resolveLines([[t.gTap, e.tap], [t.gHold, e.hold]]) : null);
 }
 
 function renderSide() {

@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-14
+
+### Added
+
+- More actions for taps, holds, inward swipes and corners: `keyboard_backlight_toggle`,
+  `caps_lock`, `num_lock`, `screenshot` and `lock_screen`, also in the config page.
+- Corners take a hold action too (`hold` / `cmd_hold`, finger resting 0.6 s), next to
+  or instead of the tap action.
+
 ## [0.3.0] - 2026-12-14
 
 ### Added
@@ -59,7 +68,8 @@ All notable changes to this project are documented here. The format follows
 - systemd user service, udev rule for seat-based access, uinput autoload, and an AUR
   `PKGBUILD` (`touchrail-git`).
 
-[Unreleased]: https://github.com/Haiko333/touchrail/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Haiko333/touchrail/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Haiko333/touchrail/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Haiko333/touchrail/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Haiko333/touchrail/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Haiko333/touchrail/releases/tag/v0.1.0
