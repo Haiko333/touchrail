@@ -3,21 +3,26 @@
 //! ```text
 //! Idle ── one finger lands in a zone ──> Pending (hidden)
 //!      └─ any other contact ───────────> Passthrough
-//! Pending ── moves along the edge ≥ threshold ──> Active (hidden, first step)
+//! Pending ── moves along the edge ≥ threshold ──> Active (hidden, first slider step)
 //!         ├─ 2nd finger, click, palm, or moves across first ──> Passthrough (revealed)
-//!         └─ lifts ──> Idle (replayed as a tap if short)
-//! Active ── every step_distance travelled ──> cmd_up / cmd_down
+//!         └─ lifts ──> Idle (short touch: cmd_tap, or replayed as a tap)
+//! Active ── slider: every step_distance travelled ──> cmd_up / cmd_down
+//!        │  swipe: once, at step_distance ─────────> cmd_up / cmd_down
 //!        ├─ 2nd finger, click, palm ──> Passthrough (revealed)
 //!        └─ lifts ──> Idle
 //! Passthrough ── all fingers lifted ──> Idle
 //! ```
 
-use crate::config::{Config, Edge};
+use crate::config::{Config, Edge, Mode};
 use crate::mirror::{MT_TOOL_PALM, State};
 use evdev::AbsoluteAxisCode as Abs;
 
 /// A touch held back no longer than this is replayed as a tap when it lifts.
 pub const TAP_MAX_MS: u64 = 180;
+/// Speed (percent of the pad per second) above which acceleration adds steps.
+const ACCEL_FROM: f64 = 50.0;
+/// Acceleration never multiplies the travel by more than 1 + 3 × acceleration.
+const ACCEL_MAX: f64 = 3.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Touch {
@@ -43,15 +48,40 @@ pub enum Phase {
         zone: usize,
         x0: f64,
         y0: f64,
-        anchor: f64,
+        slide: Slide,
     },
     Passthrough,
 }
 
+/// Progress of an active zone. Positions are along the edge, in percent.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Slide {
+    /// Travel with acceleration applied; steps are counted on it.
+    pos: f64,
+    /// Where the last step was counted.
+    anchor: f64,
+    /// Raw travel and time of the previous frame, and the smoothed speed.
+    last: f64,
+    t: u64,
+    speed: f64,
+    /// Swipe zones fire only once per touch.
+    fired: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
-    Step { zone: usize, up: bool },
-    Tap { slot: usize },
+    Step {
+        zone: usize,
+        up: bool,
+    },
+    /// Replay a held-back touch so the desktop sees the tap.
+    Tap {
+        slot: usize,
+    },
+    /// Run the zone's cmd_tap.
+    ZoneTap {
+        zone: usize,
+    },
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -63,8 +93,11 @@ pub struct Output {
 
 struct ZoneArea {
     edge: Edge,
+    mode: Mode,
     width: f64,
     step: f64,
+    accel: f64,
+    has_tap: bool,
 }
 
 pub struct Gesture {
@@ -102,6 +135,22 @@ fn travel(edge: Edge, x0: f64, y0: f64, t: &Touch) -> (f64, f64) {
     }
 }
 
+impl Slide {
+    /// Move to `along`, stretching the travel when the finger is fast and acceleration is on.
+    fn advance(&mut self, along: f64, now_ms: u64, accel: f64) {
+        let delta = along - self.last;
+        let dt = now_ms.saturating_sub(self.t);
+        if dt > 0 {
+            let speed = delta.abs() * 1000.0 / dt as f64;
+            self.speed = 0.7 * self.speed + 0.3 * speed;
+        }
+        let gain = 1.0 + accel * ((self.speed - ACCEL_FROM) / ACCEL_FROM).clamp(0.0, ACCEL_MAX);
+        self.pos += delta * gain;
+        self.last = along;
+        self.t = now_ms;
+    }
+}
+
 impl Gesture {
     pub fn new(cfg: &Config) -> Self {
         Gesture {
@@ -110,8 +159,11 @@ impl Gesture {
                 .iter()
                 .map(|z| ZoneArea {
                     edge: z.edge,
+                    mode: z.mode,
                     width: z.width_percent,
                     step: z.step_distance_percent,
+                    accel: z.acceleration,
+                    has_tap: z.cmd_tap.is_some(),
                 })
                 .collect(),
             threshold: cfg.threshold_percent,
@@ -169,26 +221,44 @@ impl Gesture {
             } => match self.own_touch(touches, slot, button) {
                 Err(phase) => {
                     if phase == Phase::Idle && now_ms.saturating_sub(t0) <= TAP_MAX_MS {
-                        out.effects.push(Effect::Tap { slot });
+                        out.effects.push(if self.zones[zone].has_tap {
+                            Effect::ZoneTap { zone }
+                        } else {
+                            Effect::Tap { slot }
+                        });
                     }
                     phase
                 }
                 Ok(t) => {
-                    let (along, across) = travel(self.zones[zone].edge, x0, y0, t);
+                    let z = &self.zones[zone];
+                    let (along, across) = travel(z.edge, x0, y0, t);
                     if across.abs() >= self.threshold && across.abs() > along.abs() {
                         Phase::Passthrough
                     } else if along.abs() >= self.threshold && along != 0.0 {
                         out.hidden = Some(slot);
-                        out.effects.push(Effect::Step {
-                            zone,
-                            up: along > 0.0,
-                        });
+                        let mut slide = Slide {
+                            pos: along,
+                            anchor: along,
+                            last: along,
+                            t: now_ms,
+                            speed: 0.0,
+                            fired: false,
+                        };
+                        if z.mode == Mode::Slider {
+                            out.effects.push(Effect::Step {
+                                zone,
+                                up: along > 0.0,
+                            });
+                        } else {
+                            slide.anchor = 0.0;
+                            self.swipe(zone, &mut slide, &mut out);
+                        }
                         Phase::Active {
                             slot,
                             zone,
                             x0,
                             y0,
-                            anchor: along,
+                            slide,
                         }
                     } else {
                         out.hidden = Some(slot);
@@ -201,19 +271,21 @@ impl Gesture {
                 zone,
                 x0,
                 y0,
-                mut anchor,
+                mut slide,
             } => match self.own_touch(touches, slot, button) {
                 Err(phase) => phase,
                 Ok(t) => {
                     let z = &self.zones[zone];
                     let (along, _) = travel(z.edge, x0, y0, t);
-                    while along - anchor >= z.step {
-                        anchor += z.step;
-                        out.effects.push(Effect::Step { zone, up: true });
-                    }
-                    while anchor - along >= z.step {
-                        anchor -= z.step;
-                        out.effects.push(Effect::Step { zone, up: false });
+                    match z.mode {
+                        Mode::Slider => {
+                            slide.advance(along, now_ms, z.accel);
+                            self.slider(zone, &mut slide, &mut out);
+                        }
+                        Mode::Swipe => {
+                            slide.pos = along;
+                            self.swipe(zone, &mut slide, &mut out);
+                        }
                     }
                     out.hidden = Some(slot);
                     Phase::Active {
@@ -221,12 +293,36 @@ impl Gesture {
                         zone,
                         x0,
                         y0,
-                        anchor,
+                        slide,
                     }
                 }
             },
         };
         out
+    }
+
+    /// One step per step_distance between the anchor and the (accelerated) position.
+    fn slider(&self, zone: usize, slide: &mut Slide, out: &mut Output) {
+        let step = self.zones[zone].step;
+        while slide.pos - slide.anchor >= step {
+            slide.anchor += step;
+            out.effects.push(Effect::Step { zone, up: true });
+        }
+        while slide.anchor - slide.pos >= step {
+            slide.anchor -= step;
+            out.effects.push(Effect::Step { zone, up: false });
+        }
+    }
+
+    /// A single command once the finger has travelled step_distance from where it landed.
+    fn swipe(&self, zone: usize, slide: &mut Slide, out: &mut Output) {
+        if !slide.fired && slide.pos.abs() >= self.zones[zone].step {
+            slide.fired = true;
+            out.effects.push(Effect::Step {
+                zone,
+                up: slide.pos > 0.0,
+            });
+        }
     }
 
     /// The zone's finger, if it is still alone, not clicking and not a palm. Otherwise
@@ -285,7 +381,7 @@ cmd_down = "left"
             .iter()
             .filter_map(|e| match e {
                 Effect::Step { up, .. } => Some(*up),
-                Effect::Tap { .. } => None,
+                Effect::Tap { .. } | Effect::ZoneTap { .. } => None,
             })
             .collect()
     }
@@ -447,6 +543,71 @@ cmd_down = "left"
             assert!(id.is_some() && click.is_some(), "{out:?}");
             assert!(id < click);
         }
+    }
+
+    fn with_zone(extra: &str) -> Gesture {
+        let cfg = format!(
+            "[[zone]]\nedge = \"left\"\nwidth_percent = 8.0\nstep_distance_percent = 4.0\ncmd_up = \"u\"\ncmd_down = \"d\"\n{extra}"
+        );
+        Gesture::new(&Config::parse(&cfg).unwrap())
+    }
+
+    #[test]
+    fn cmd_tap_replaces_the_replayed_click() {
+        let mut g = with_zone("cmd_tap = \"mute\"");
+        g.frame(&[t(4.0, 50.0)], false, 0);
+        let out = g.frame(&[], false, 50);
+        assert_eq!(out.effects, vec![Effect::ZoneTap { zone: 0 }]);
+    }
+
+    #[test]
+    fn swipe_zone_fires_once_at_step_distance() {
+        let mut g = with_zone("mode = \"swipe\"");
+        g.frame(&[t(4.0, 50.0)], false, 0);
+        let out = g.frame(&[t(4.0, 46.5)], false, 10);
+        assert_eq!(
+            (out.hidden, steps(&out)),
+            (Some(0), vec![]),
+            "threshold, not distance"
+        );
+        let out = g.frame(&[t(4.0, 45.0)], false, 20);
+        assert_eq!(steps(&out), vec![true]);
+        let out = g.frame(&[t(4.0, 20.0)], false, 30);
+        assert!(steps(&out).is_empty(), "only once per touch");
+        let out = g.frame(&[t(4.0, 70.0)], false, 40);
+        assert!(steps(&out).is_empty());
+    }
+
+    #[test]
+    fn swipe_zone_can_fire_on_the_threshold_frame() {
+        let mut g = with_zone("mode = \"swipe\"");
+        g.frame(&[t(4.0, 50.0)], false, 0);
+        assert_eq!(steps(&g.frame(&[t(4.0, 56.0)], false, 10)), vec![false]);
+    }
+
+    /// Slide from y=50 to y=10 in 1% moves, `ms` apart; count the steps.
+    fn slide_steps(g: &mut Gesture, ms: u64) -> usize {
+        let mut n = g.frame(&[t(4.0, 50.0)], false, 0).effects.len();
+        for i in 1..=40 {
+            n += g
+                .frame(&[t(4.0, 50.0 - i as f64)], false, i * ms)
+                .effects
+                .len();
+        }
+        n
+    }
+
+    #[test]
+    fn acceleration_adds_steps_only_on_fast_slides() {
+        let plain = slide_steps(&mut with_zone(""), 2);
+        assert_eq!(plain, 10, "40% at 4% per step, speed ignored");
+        let slow = slide_steps(&mut with_zone("acceleration = 1.0"), 100);
+        assert_eq!(slow, 10, "10%/s is below the acceleration speed");
+        let fast = slide_steps(&mut with_zone("acceleration = 1.0"), 2);
+        assert!(
+            fast > 20 && fast <= 40,
+            "500%/s: up to 4x the travel, got {fast}"
+        );
     }
 
     #[test]

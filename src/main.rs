@@ -297,6 +297,11 @@ impl Session<'_> {
                     }
                     actions.run(cmd);
                 }
+                Effect::ZoneTap { zone } => {
+                    if let Some(cmd) = &self.cfg.zones[zone].cmd_tap {
+                        actions.run(cmd);
+                    }
+                }
                 Effect::Tap { slot } => {
                     let evs = self.mirror.frame(None, Some(slot));
                     self.emit(&evs);

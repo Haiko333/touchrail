@@ -13,14 +13,31 @@ pub enum Edge {
     Bottom,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// Run a command once per step_distance travelled, while the finger moves.
+    #[default]
+    Slider,
+    /// Run a command once when the finger travels step_distance, then nothing until it lifts.
+    Swipe,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Zone {
     pub edge: Edge,
+    #[serde(default)]
+    pub mode: Mode,
     pub width_percent: f64,
     pub step_distance_percent: f64,
+    /// Sliders only: 0 keeps one step per distance, higher values add steps on fast moves.
+    #[serde(default)]
+    pub acceleration: f64,
     pub cmd_up: String,
     pub cmd_down: String,
+    /// Runs on a short tap in the zone. Unset, the tap clicks as usual.
+    pub cmd_tap: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -73,6 +90,12 @@ impl Config {
                 0.1,
                 100.0,
             )?;
+            in_range(
+                &format!("zone[{i}].acceleration"),
+                z.acceleration,
+                0.0,
+                10.0,
+            )?;
         }
         Ok(())
     }
@@ -89,6 +112,11 @@ pub fn default_path() -> io::Result<PathBuf> {
     Ok(base.join("touchrail").join("config.toml"))
 }
 
+pub fn load(path: &Path) -> Result<Config, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Config::parse(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// Read the config, writing the default one first if the file does not exist.
 pub fn load_or_create(path: &Path) -> Result<Config, String> {
     if !path.exists() {
@@ -98,8 +126,7 @@ pub fn load_or_create(path: &Path) -> Result<Config, String> {
         fs::write(path, DEFAULT_CONFIG).map_err(|e| format!("{}: {e}", path.display()))?;
         eprintln!("touchrail: wrote default config to {}", path.display());
     }
-    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Config::parse(&text).map_err(|e| format!("{}: {e}", path.display()))
+    load(path)
 }
 
 #[cfg(test)]
@@ -127,6 +154,18 @@ mod tests {
         assert!(Config::parse(&zone("top")).is_ok());
         assert!(Config::parse(&zone("middle")).is_err());
         assert!(Config::parse("treshold_percent = 3.0").is_err());
+    }
+
+    #[test]
+    fn optional_zone_fields_default_to_a_plain_slider() {
+        let c = Config::parse(DEFAULT_CONFIG).unwrap();
+        assert_eq!(c.zones[0].mode, Mode::Slider);
+        assert_eq!(c.zones[0].acceleration, 0.0);
+        assert_eq!(c.zones[0].cmd_tap, None);
+        let swipe = "[[zone]]\nedge = \"top\"\nmode = \"swipe\"\nwidth_percent = 5.0\nstep_distance_percent = 10.0\ncmd_up = \"a\"\ncmd_down = \"b\"\ncmd_tap = \"c\"\n";
+        let c = Config::parse(swipe).unwrap();
+        assert_eq!(c.zones[0].mode, Mode::Swipe);
+        assert_eq!(c.zones[0].cmd_tap.as_deref(), Some("c"));
     }
 
     #[test]
