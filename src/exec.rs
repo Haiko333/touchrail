@@ -9,9 +9,6 @@ use evdev::{AttributeSet, BusType, EventType, InputEvent, InputId, KeyCode};
 use std::collections::HashSet;
 use std::io;
 
-/// Programs the fallback commands rely on.
-const TOOLS: [&str; 4] = ["wpctl", "brightnessctl", "playerctl", "hyprctl"];
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum Exec {
     Key(KeyCode),
@@ -98,8 +95,8 @@ pub fn detect() -> Env {
     } else {
         HashSet::new()
     };
-    let tools = TOOLS
-        .iter()
+    let tools = catalog::fallback_tools()
+        .into_iter()
         .filter(|t| on_path(t))
         .map(|t| t.to_string())
         .collect();
@@ -123,6 +120,10 @@ pub fn resolve(env: &Env, way: Way) -> Exec {
     }
     if !env.hyprland {
         return Exec::Unavailable("only built in on Hyprland: use a command here".into());
+    }
+    // Keys with no fallback (Caps Lock, Print…) act by themselves: press them anyway.
+    if let (Some(key), None) = (way.key, way.fallback) {
+        return Exec::Key(key.code);
     }
     match (way.fallback, way.key) {
         (Some(f), _) if env.tools.contains(f.needs) => Exec::Cmd(f.cmd.to_string()),
@@ -287,6 +288,20 @@ mod tests {
         assert!(matches!(resolve(&e, down), Exec::Cmd(c) if c.starts_with("wpctl")));
         let (bright, _) = PairAction::Brightness.ways();
         assert!(matches!(resolve(&e, bright), Exec::Unavailable(w) if w.contains("brightnessctl")));
+    }
+
+    #[test]
+    fn lock_keys_are_pressed_on_hyprland_even_unbound() {
+        let e = env(true, &[], &[]);
+        assert_eq!(
+            resolve(&e, OnceAction::CapsLock.way()),
+            Exec::Key(KeyCode::KEY_CAPSLOCK)
+        );
+        let kbd = resolve(
+            &env(true, &[], &["brightnessctl"]),
+            OnceAction::KeyboardBacklightToggle.way(),
+        );
+        assert!(matches!(kbd, Exec::Cmd(c) if c.contains("kbd_backlight")));
     }
 
     #[test]

@@ -35,7 +35,9 @@ dead_corner_percent = 10.0
 #   hold / cmd_hold       the finger resting 0.6 s on the rail
 #   swipe_in / cmd_swipe_in  a quick move from the rail into the pad
 #                         tap, hold and swipe_in take "mute" | "mic_mute" | "play_pause"
-#                         | "next_track" | "previous_track", or a command with cmd_*
+#                         | "next_track" | "previous_track" | "keyboard_backlight_toggle"
+#                         | "caps_lock" | "num_lock" | "screenshot" | "lock_screen",
+#                         or a command with cmd_*
 #
 # Built-in actions press your keyboard's media keys, so your desktop shows its own
 # on-screen display. On Hyprland, keys you have not bound run wpctl, brightnessctl,

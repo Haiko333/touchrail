@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- More actions for taps, holds, inward swipes and corners: `keyboard_backlight_toggle`,
+  `caps_lock`, `num_lock`, `screenshot` and `lock_screen`, also in the config page.
+
 ## [0.3.0] - 2026-12-14
 
 ### Added
