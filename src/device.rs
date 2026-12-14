@@ -27,14 +27,16 @@ fn is_touchpad(dev: &RawDevice) -> bool {
             .is_some_and(|a| a.contains(Abs::ABS_MT_POSITION_X))
 }
 
-/// Devices made through uinput, touchrail's own included, live under /sys/devices/virtual.
-/// Their name and ids can be identical to a real pad's, their sysfs path cannot.
+/// Devices made through uinput, touchrail's own included, live under
+/// /sys/devices/virtual/input. Their name and ids can be identical to a real pad's, their
+/// sysfs path cannot. Bluetooth pads also sit under /sys/devices/virtual, but in
+/// misc/uhid, so they are not caught here.
 pub fn is_virtual(event_node: &Path) -> bool {
     let Some(name) = event_node.file_name() else {
         return true;
     };
     std::fs::canonicalize(Path::new("/sys/class/input").join(name))
-        .map_or(true, |p| p.starts_with("/sys/devices/virtual"))
+        .map_or(true, |p| p.starts_with("/sys/devices/virtual/input"))
 }
 
 /// USB and Bluetooth pads (and receivers that expose one, like Logitech's) come after the
