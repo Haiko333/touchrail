@@ -191,9 +191,12 @@ action = "brightness"
 [[corner]]
 position = "top-left"   # top-left | top-right | bottom-left | bottom-right
 tap = "play_pause"      # or cmd_tap = "..."
+hold = "caps_lock"      # optional: the finger resting 0.6 s; or cmd_hold = "..."
 ```
 
-A short tap in a corner runs its action. Corners are `dead_corner_percent` of the
+A short tap in a corner runs its `tap` action, a finger resting 0.6 s its `hold` action;
+a corner needs at least one of them. In a corner with only a hold action, a quick tap
+stays an ordinary click. Corners are `dead_corner_percent` of the
 pad's width and height. A corner without an entry, and any touch that rests or moves
 in a corner, stays an ordinary touch. Physical clicks in the corners never change.
 

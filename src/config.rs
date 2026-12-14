@@ -92,6 +92,10 @@ pub struct Corner {
     tap: Option<OnceAction>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cmd_tap: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hold: Option<OnceAction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cmd_hold: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -172,12 +176,12 @@ impl Zone {
 }
 
 impl Corner {
-    pub fn tap(&self) -> Once {
-        // validate() guarantees exactly one of them.
-        one_of("tap", self.tap, &self.cmd_tap)
-            .ok()
-            .flatten()
-            .expect("corner without tap")
+    pub fn tap(&self) -> Option<Once> {
+        one_of("tap", self.tap, &self.cmd_tap).ok().flatten()
+    }
+
+    pub fn hold(&self) -> Option<Once> {
+        one_of("hold", self.hold, &self.cmd_hold).ok().flatten()
     }
 }
 
@@ -270,10 +274,11 @@ impl Config {
             if self.corners[..i].iter().any(|d| d.position == c.position) {
                 return Err(format!("corner[{i}]: two corners at {:?}", c.position));
             }
-            match one_of("tap", c.tap, &c.cmd_tap) {
-                Ok(Some(_)) => {}
-                Ok(None) => return Err(format!("corner[{i}]: needs tap or cmd_tap")),
-                Err(e) => return Err(format!("corner[{i}]: {e}")),
+            let tap = one_of("tap", c.tap, &c.cmd_tap).map_err(|e| format!("corner[{i}]: {e}"))?;
+            let hold =
+                one_of("hold", c.hold, &c.cmd_hold).map_err(|e| format!("corner[{i}]: {e}"))?;
+            if tap.is_none() && hold.is_none() {
+                return Err(format!("corner[{i}]: needs a tap or a hold action"));
             }
         }
         Ok(())
@@ -388,7 +393,15 @@ mod tests {
         let corner = "[[corner]]\nposition = \"top-left\"\ntap = \"play_pause\"";
         let c = Config::parse(corner).unwrap();
         assert_eq!(c.corners[0].position, Position::TopLeft);
-        assert_eq!(c.corners[0].tap(), Once::Action(OnceAction::PlayPause));
+        assert_eq!(
+            c.corners[0].tap(),
+            Some(Once::Action(OnceAction::PlayPause))
+        );
+        let hold_only = "[[corner]]\nposition = \"top-left\"\nhold = \"caps_lock\"";
+        assert_eq!(
+            Config::parse(hold_only).unwrap().corners[0].hold(),
+            Some(Once::Action(OnceAction::CapsLock))
+        );
         assert!(Config::parse("[[corner]]\nposition = \"top-left\"").is_err());
         assert!(Config::parse("[[corner]]\nposition = \"middle\"\ntap = \"mute\"").is_err());
     }

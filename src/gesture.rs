@@ -8,7 +8,8 @@
 //!                ├─ still for 600 ms ──> Spent (hold)
 //!                ├─ 2nd finger, click, palm, sideways or slow inward ──> Passthrough
 //!                └─ lifts quickly ──> Idle (tap action, or replayed as a tap)
-//! Pending (corner) ── lifts quickly ──> Idle (corner action)
+//! Pending (corner) ── lifts quickly ──> Idle (tap action, or replayed as a tap)
+//!                  ├─ still for 600 ms, if it has a hold action ──> Spent (hold)
 //!                  └─ moves, rests, 2nd finger, click ──> Passthrough
 //! Active ── slider: every step_distance ──> up / down;  swipe: once ──> up / down
 //!        ├─ 2nd finger, click, palm ──> Passthrough
@@ -118,6 +119,9 @@ pub enum Effect {
     SwipeIn {
         zone: usize,
     },
+    CornerHold {
+        corner: usize,
+    },
     CornerTap {
         corner: usize,
     },
@@ -143,9 +147,15 @@ struct ZoneArea {
     has_swipe_in: bool,
 }
 
+struct CornerArea {
+    position: Position,
+    has_tap: bool,
+    has_hold: bool,
+}
+
 pub struct Gesture {
     zones: Vec<ZoneArea>,
-    corners: Vec<Position>,
+    corners: Vec<CornerArea>,
     corner_size: f64,
     threshold: f64,
     phase: Phase,
@@ -231,7 +241,15 @@ impl Gesture {
                     }
                 })
                 .collect(),
-            corners: cfg.corners.iter().map(|c| c.position).collect(),
+            corners: cfg
+                .corners
+                .iter()
+                .map(|c| CornerArea {
+                    position: c.position,
+                    has_tap: c.tap().is_some(),
+                    has_hold: c.hold().is_some(),
+                })
+                .collect(),
             corner_size: cfg.dead_corner_percent,
             threshold: cfg.threshold_percent,
             phase: Phase::Idle,
@@ -263,7 +281,7 @@ impl Gesture {
     pub fn corner_at(&self, x: f64, y: f64) -> Option<usize> {
         let near = |v: f64| v <= self.corner_size;
         let far = |v: f64| v >= 100.0 - self.corner_size;
-        self.corners.iter().position(|p| match p {
+        self.corners.iter().position(|c| match c.position {
             Position::TopLeft => near(x) && near(y),
             Position::TopRight => far(x) && near(y),
             Position::BottomLeft => near(x) && far(y),
@@ -274,6 +292,11 @@ impl Gesture {
     /// When [`Gesture::tick`] must run if no event comes before: a still finger sends none.
     pub fn deadline(&self) -> Option<u64> {
         match self.phase {
+            Phase::Pending {
+                target: Target::Corner(c),
+                t0,
+                ..
+            } if self.corners[c].has_hold => Some(t0 + HOLD_MS),
             Phase::Pending {
                 target: Target::Corner(_),
                 t0,
@@ -322,7 +345,13 @@ impl Gesture {
         };
         let age = now_ms.saturating_sub(t0);
         self.phase = match target {
-            Target::Corner(_) if age > TAP_MAX_MS => Phase::Passthrough,
+            Target::Corner(corner) if self.corners[corner].has_hold && age >= HOLD_MS => {
+                out.effects.push(Effect::CornerHold { corner });
+                Phase::Spent { slot, id }
+            }
+            Target::Corner(corner) if !self.corners[corner].has_hold && age > TAP_MAX_MS => {
+                Phase::Passthrough
+            }
             Target::Zone(_) if swiping_in && age > SWIPE_IN_MS => Phase::Passthrough,
             Target::Zone(zone)
                 if !swiping_in && !moved && self.zones[zone].has_hold && age >= HOLD_MS =>
@@ -351,7 +380,12 @@ impl Gesture {
                 ..
             } => match self.own_touch(touches, slot, id, button) {
                 Err(Phase::Idle) if now_ms.saturating_sub(t0) <= TAP_MAX_MS => {
-                    out.effects.push(Effect::CornerTap { corner });
+                    // A corner with only a hold action still clicks on a quick tap.
+                    out.effects.push(if self.corners[corner].has_tap {
+                        Effect::CornerTap { corner }
+                    } else {
+                        Effect::Tap { slot }
+                    });
                     Phase::Idle
                 }
                 Err(phase) => phase,
@@ -946,6 +980,48 @@ cmd_down = "left"
 
         // A corner without an action stays an ordinary touch.
         assert_eq!(g.frame(&[t(5.0, 95.0)], false, 2000), Output::default());
+    }
+
+    #[test]
+    fn corner_hold_fires_after_600_ms_and_a_quick_tap_still_clicks() {
+        let cfg = format!("{CFG}[[corner]]\nposition = \"top-left\"\nhold = \"caps_lock\"\n");
+        let mut g = Gesture::new(&Config::parse(&cfg).unwrap());
+        g.frame(&[t(5.0, 5.0)], false, 0);
+        assert_eq!(g.deadline(), Some(HOLD_MS));
+        assert_eq!(
+            g.tick(TAP_MAX_MS + 50).hidden,
+            Some(0),
+            "still waiting for a hold"
+        );
+        let out = g.tick(HOLD_MS);
+        assert_eq!(out.effects, vec![Effect::CornerHold { corner: 0 }]);
+        assert_eq!(g.frame(&[], false, 700), Output::default());
+
+        g.frame(&[t(5.0, 5.0)], false, 1000);
+        let out = g.frame(&[], false, 1080);
+        assert_eq!(
+            out.effects,
+            vec![Effect::Tap { slot: 0 }],
+            "no tap action: ordinary click"
+        );
+    }
+
+    #[test]
+    fn corner_with_tap_and_hold_runs_the_right_one() {
+        let cfg = format!(
+            "{CFG}[[corner]]\nposition = \"top-left\"\ntap = \"mute\"\nhold = \"caps_lock\"\n"
+        );
+        let mut g = Gesture::new(&Config::parse(&cfg).unwrap());
+        g.frame(&[t(5.0, 5.0)], false, 0);
+        assert_eq!(
+            g.frame(&[], false, 100).effects,
+            vec![Effect::CornerTap { corner: 0 }]
+        );
+        g.frame(&[t(5.0, 5.0)], false, 1000);
+        assert_eq!(
+            g.tick(1000 + HOLD_MS).effects,
+            vec![Effect::CornerHold { corner: 0 }]
+        );
     }
 
     #[test]

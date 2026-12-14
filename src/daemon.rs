@@ -364,7 +364,14 @@ impl Session {
                 Effect::ZoneTap { zone } => ("tap", plan.zones[zone].tap.as_ref()),
                 Effect::Hold { zone } => ("hold", plan.zones[zone].hold.as_ref()),
                 Effect::SwipeIn { zone } => ("swipe in", plan.zones[zone].swipe_in.as_ref()),
-                Effect::CornerTap { corner } => ("corner tap", plan.corners.get(corner)),
+                Effect::CornerTap { corner } => (
+                    "corner tap",
+                    plan.corners.get(corner).and_then(|c| c.tap.as_ref()),
+                ),
+                Effect::CornerHold { corner } => (
+                    "corner hold",
+                    plan.corners.get(corner).and_then(|c| c.hold.as_ref()),
+                ),
             };
             if let (what, Some(exec)) = once {
                 if self.debug {

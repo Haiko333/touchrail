@@ -12,6 +12,8 @@ All notable changes to this project are documented here. The format follows
 
 - More actions for taps, holds, inward swipes and corners: `keyboard_backlight_toggle`,
   `caps_lock`, `num_lock`, `screenshot` and `lock_screen`, also in the config page.
+- Corners take a hold action too (`hold` / `cmd_hold`, finger resting 0.6 s), next to
+  or instead of the tap action.
 
 ## [0.3.0] - 2026-12-14
 

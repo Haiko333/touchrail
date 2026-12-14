@@ -82,7 +82,9 @@ fn plan_json(plan: &Plan) -> Value {
             "up": exec_json(&z.up), "down": exec_json(&z.down),
             "tap": opt(&z.tap), "hold": opt(&z.hold), "swipe_in": opt(&z.swipe_in),
         })).collect::<Vec<_>>(),
-        "corners": plan.corners.iter().map(exec_json).collect::<Vec<_>>(),
+        "corners": plan.corners.iter().map(|c| json!({
+            "tap": opt(&c.tap), "hold": opt(&c.hold),
+        })).collect::<Vec<_>>(),
     })
 }
 

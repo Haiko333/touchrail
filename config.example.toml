@@ -70,8 +70,9 @@ action = "brightness"
 # action = "track"
 # tap = "play_pause"
 
-# A tap in a corner (dead_corner_percent wide) runs an action. Corners without an
-# entry stay ordinary touches.
+# A tap in a corner (dead_corner_percent wide) runs `tap`, a finger resting 0.6 s runs
+# `hold` (set one or both). Corners without an entry stay ordinary touches.
 # [[corner]]
 # position = "top-left"     # top-left | top-right | bottom-left | bottom-right
 # tap = "play_pause"
+# hold = "caps_lock"

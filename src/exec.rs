@@ -144,10 +144,16 @@ pub struct ZonePlan {
     pub swipe_in: Option<Exec>,
 }
 
+#[derive(Debug, PartialEq)]
+pub struct CornerPlan {
+    pub tap: Option<Exec>,
+    pub hold: Option<Exec>,
+}
+
 /// What every gesture of the config does on this machine.
 pub struct Plan {
     pub zones: Vec<ZonePlan>,
-    pub corners: Vec<Exec>,
+    pub corners: Vec<CornerPlan>,
     /// The config uses a built-in action. The virtual keyboard is then made at once,
     /// even if every key is currently resolved to a command: a reload may switch to keys,
     /// and a keyboard made at that moment would miss its first presses.
@@ -183,14 +189,24 @@ impl Plan {
                 }
             })
             .collect();
-        let corners = cfg.corners.iter().map(|c| once(env, &c.tap())).collect();
+        let corners = cfg
+            .corners
+            .iter()
+            .map(|c| CornerPlan {
+                tap: c.tap().map(|o| once(env, &o)),
+                hold: c.hold().map(|o| once(env, &o)),
+            })
+            .collect();
         let is_action = |o: Option<Once>| matches!(o, Some(Once::Action(_)));
         let has_actions = cfg.zones.iter().any(|z| {
             matches!(z.pair(), Pair::Action(_))
                 || is_action(z.tap())
                 || is_action(z.hold())
                 || is_action(z.swipe_in())
-        }) || cfg.corners.iter().any(|c| is_action(Some(c.tap())));
+        }) || cfg
+            .corners
+            .iter()
+            .any(|c| is_action(c.tap()) || is_action(c.hold()));
         Plan {
             zones,
             corners,
@@ -219,8 +235,12 @@ impl Plan {
                 }
             }
         }
-        for (i, (c, e)) in cfg.corners.iter().zip(&self.corners).enumerate() {
-            out.push((format!("corner[{i}] {:?} tap", c.position), e));
+        for (i, (c, p)) in cfg.corners.iter().zip(&self.corners).enumerate() {
+            for (what, e) in [("tap", &p.tap), ("hold", &p.hold)] {
+                if let Some(e) = e {
+                    out.push((format!("corner[{i}] {:?} {what}", c.position), e));
+                }
+            }
         }
         out
     }
@@ -340,7 +360,13 @@ mod tests {
         let p = Plan::new(&cfg, &env(false, &[], &[]));
         assert_eq!(p.zones[0].up, Exec::Key(KeyCode::KEY_VOLUMEUP));
         assert_eq!(p.zones[0].tap, Some(Exec::Cmd("t".into())));
-        assert_eq!(p.corners, vec![Exec::Key(KeyCode::KEY_PLAYPAUSE)]);
+        assert_eq!(
+            p.corners,
+            vec![CornerPlan {
+                tap: Some(Exec::Key(KeyCode::KEY_PLAYPAUSE)),
+                hold: None
+            }]
+        );
         assert!(p.has_actions);
         assert_eq!(p.describe(&cfg).len(), 4);
     }
