@@ -22,8 +22,9 @@ pub struct Fallback {
     pub needs: &'static str,
 }
 
-const WORKSPACE_NEXT: &str = "hyprctl dispatch \"hl.dsp.focus({ workspace = 'e+$TOUCHRAIL_STEPS' })\" >/dev/null 2>&1 || hyprctl dispatch workspace \"e+$TOUCHRAIL_STEPS\" >/dev/null";
-const WORKSPACE_PREVIOUS: &str = "hyprctl dispatch \"hl.dsp.focus({ workspace = 'e-$TOUCHRAIL_STEPS' })\" >/dev/null 2>&1 || hyprctl dispatch workspace \"e-$TOUCHRAIL_STEPS\" >/dev/null";
+// hyprctl prints "ok" on success; its exit code is not reliable across versions.
+const WORKSPACE_NEXT: &str = "[ \"$(hyprctl dispatch \"hl.dsp.focus({ workspace = 'e+$TOUCHRAIL_STEPS' })\" 2>&1)\" = ok ] || hyprctl dispatch workspace \"e+$TOUCHRAIL_STEPS\" >/dev/null";
+const WORKSPACE_PREVIOUS: &str = "[ \"$(hyprctl dispatch \"hl.dsp.focus({ workspace = 'e-$TOUCHRAIL_STEPS' })\" 2>&1)\" = ok ] || hyprctl dispatch workspace \"e-$TOUCHRAIL_STEPS\" >/dev/null";
 
 const fn key(code: KeyCode, xf86: &'static str) -> Option<Key> {
     Some(Key { code, xf86 })

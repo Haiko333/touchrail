@@ -1,13 +1,13 @@
 //! Turns the config into what to do on this machine: press a key, run a command, or
 //! nothing (with the reason), and presses keys through a small virtual keyboard.
 
+use crate::action::command;
 use crate::catalog::{self, Way};
 use crate::config::{Config, Once, Pair};
 use evdev::uinput::VirtualDevice;
 use evdev::{AttributeSet, BusType, EventType, InputEvent, InputId, KeyCode};
 use std::collections::HashSet;
 use std::io;
-use std::process::Command;
 
 /// Programs the fallback commands rely on.
 const TOOLS: [&str; 4] = ["wpctl", "brightnessctl", "playerctl", "hyprctl"];
@@ -39,10 +39,31 @@ pub struct Env {
 }
 
 pub fn on_path(program: &str) -> bool {
-    Command::new("sh")
+    command("sh")
         .args(["-c", "command -v \"$1\" >/dev/null", "sh", program])
         .status()
         .is_ok_and(|s| s.success())
+}
+
+/// The running Hyprland instance: `$HYPRLAND_INSTANCE_SIGNATURE` if its socket exists,
+/// else the newest instance in `$XDG_RUNTIME_DIR/hypr`. Services started before the
+/// compositor exported its environment, or kept across a Hyprland restart, need the
+/// second case.
+fn hyprland_instance() -> Option<String> {
+    let dir = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("hypr");
+    let alive = |sig: &str| dir.join(sig).join(".socket.sock").exists();
+    if let Some(sig) = std::env::var("HYPRLAND_INSTANCE_SIGNATURE")
+        .ok()
+        .filter(|s| alive(s))
+    {
+        return Some(sig);
+    }
+    let newest = std::fs::read_dir(&dir)
+        .ok()?
+        .flatten()
+        .filter(|e| alive(&e.file_name().to_string_lossy()))
+        .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())?;
+    Some(newest.file_name().to_string_lossy().into_owned())
 }
 
 /// Names of the keys bound with no modifier, from `hyprctl binds -j`.
@@ -58,10 +79,19 @@ fn parse_binds(json: &str) -> HashSet<String> {
 }
 
 pub fn detect() -> Env {
-    let hyprland = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some_and(|v| !v.is_empty());
+    let instance = hyprland_instance();
+    if let Some(sig) = &instance
+        && std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok().as_ref() != Some(sig)
+    {
+        // So hyprctl, here and in commands, reaches the running instance.
+        // SAFETY: called from the main thread before any other thread exists.
+        unsafe { std::env::set_var("HYPRLAND_INSTANCE_SIGNATURE", sig) };
+    }
+    let hyprland = instance.is_some();
     let bound = if hyprland {
-        Command::new("hyprctl")
-            .args(["binds", "-j"])
+        // A hung hyprctl must not stall the daemon.
+        command("timeout")
+            .args(["2", "hyprctl", "binds", "-j"])
             .output()
             .map(|o| parse_binds(&String::from_utf8_lossy(&o.stdout)))
             .unwrap_or_default()
@@ -117,6 +147,10 @@ pub struct ZonePlan {
 pub struct Plan {
     pub zones: Vec<ZonePlan>,
     pub corners: Vec<Exec>,
+    /// The config uses a built-in action. The virtual keyboard is then made at once,
+    /// even if every key is currently resolved to a command: a reload may switch to keys,
+    /// and a keyboard made at that moment would miss its first presses.
+    pub has_actions: bool,
 }
 
 fn once(env: &Env, o: &Once) -> Exec {
@@ -149,7 +183,18 @@ impl Plan {
             })
             .collect();
         let corners = cfg.corners.iter().map(|c| once(env, &c.tap())).collect();
-        Plan { zones, corners }
+        let is_action = |o: Option<Once>| matches!(o, Some(Once::Action(_)));
+        let has_actions = cfg.zones.iter().any(|z| {
+            matches!(z.pair(), Pair::Action(_))
+                || is_action(z.tap())
+                || is_action(z.hold())
+                || is_action(z.swipe_in())
+        }) || cfg.corners.iter().any(|c| is_action(Some(c.tap())));
+        Plan {
+            zones,
+            corners,
+            has_actions,
+        }
     }
 
     /// Every exec in the plan, labelled, for `doctor` and `--debug`.
@@ -177,22 +222,6 @@ impl Plan {
             out.push((format!("corner[{i}] {:?} tap", c.position), e));
         }
         out
-    }
-
-    pub fn uses_keys(&self) -> bool {
-        let zone_execs = self.zones.iter().flat_map(|z| {
-            [
-                Some(&z.up),
-                Some(&z.down),
-                z.tap.as_ref(),
-                z.hold.as_ref(),
-                z.swipe_in.as_ref(),
-            ]
-        });
-        zone_execs
-            .flatten()
-            .chain(&self.corners)
-            .any(|e| matches!(e, Exec::Key(_)))
     }
 }
 
@@ -297,7 +326,7 @@ mod tests {
         assert_eq!(p.zones[0].up, Exec::Key(KeyCode::KEY_VOLUMEUP));
         assert_eq!(p.zones[0].tap, Some(Exec::Cmd("t".into())));
         assert_eq!(p.corners, vec![Exec::Key(KeyCode::KEY_PLAYPAUSE)]);
-        assert!(p.uses_keys());
+        assert!(p.has_actions);
         assert_eq!(p.describe(&cfg).len(), 4);
     }
 }

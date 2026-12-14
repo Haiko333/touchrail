@@ -45,15 +45,12 @@ fn take(pending: i32, coalesce: bool) -> (i32, i32) {
     }
 }
 
-fn spawn(cmd: &str, steps: i32) -> Option<Running> {
-    let mut command = Command::new("sh");
-    command
-        .arg("-c")
-        .arg(cmd)
-        .env(STEPS_VAR, steps.abs().to_string())
-        .stdin(Stdio::null());
-    // The daemon blocks SIGTERM and friends to read them from a signalfd; commands must
-    // not inherit that, or stopping the service would wait for them to time out.
+/// A command for a child process that starts with no blocked signals. The daemon blocks
+/// SIGTERM and friends to read them from a signalfd; children must not inherit that, or
+/// stopping the service would wait for them to time out.
+pub fn command(program: &str) -> Command {
+    let mut command = Command::new(program);
+    command.stdin(Stdio::null());
     // SAFETY: sigprocmask is async-signal-safe, as required between fork and exec.
     unsafe {
         command.pre_exec(|| {
@@ -61,7 +58,15 @@ fn spawn(cmd: &str, steps: i32) -> Option<Running> {
             Ok(())
         });
     }
-    let child = command.spawn();
+    command
+}
+
+fn spawn(cmd: &str, steps: i32) -> Option<Running> {
+    let child = command("sh")
+        .arg("-c")
+        .arg(cmd)
+        .env(STEPS_VAR, steps.abs().to_string())
+        .spawn();
     match child {
         Ok(child) => Some(Running {
             child,
@@ -110,7 +115,7 @@ impl Actions {
     /// Create the virtual keyboard if the plan presses keys. It is made ahead of time: the
     /// desktop needs a moment to pick up a new device, and a key sent before that is lost.
     pub fn prepare(&mut self, plan: &Plan) {
-        if plan.uses_keys() && self.keyboard.is_none() {
+        if plan.has_actions && self.keyboard.is_none() {
             match Keyboard::new() {
                 Ok(k) => self.keyboard = Some(k),
                 Err(e) => eprintln!("touchrail: cannot create the virtual keyboard: {e}"),

@@ -65,6 +65,8 @@ pub enum Phase {
         t0: u64,
         /// Moving inward from a rail with a swipe_in action: maybe the start of a swipe.
         swiping_in: bool,
+        /// Drifted more than half the threshold: no longer a tap or a hold.
+        moved: bool,
     },
     Active {
         slot: usize,
@@ -285,6 +287,7 @@ impl Gesture {
             Phase::Pending {
                 target: Target::Zone(z),
                 t0,
+                moved: false,
                 ..
             } if self.zones[z].has_hold => Some(t0 + HOLD_MS),
             _ => None,
@@ -311,6 +314,7 @@ impl Gesture {
             target,
             t0,
             swiping_in,
+            moved,
             ..
         } = self.phase
         else {
@@ -320,7 +324,9 @@ impl Gesture {
         self.phase = match target {
             Target::Corner(_) if age > TAP_MAX_MS => Phase::Passthrough,
             Target::Zone(_) if swiping_in && age > SWIPE_IN_MS => Phase::Passthrough,
-            Target::Zone(zone) if !swiping_in && self.zones[zone].has_hold && age >= HOLD_MS => {
+            Target::Zone(zone)
+                if !swiping_in && !moved && self.zones[zone].has_hold && age >= HOLD_MS =>
+            {
                 out.effects.push(Effect::Hold { zone });
                 Phase::Spent { slot, id }
             }
@@ -362,10 +368,13 @@ impl Gesture {
                 x0,
                 y0,
                 t0,
-                ..
+                swiping_in,
+                moved,
             } => match self.own_touch(touches, slot, id, button) {
                 Err(phase) => {
-                    if phase == Phase::Idle && now_ms.saturating_sub(t0) <= TAP_MAX_MS {
+                    let quick = now_ms.saturating_sub(t0) <= TAP_MAX_MS;
+                    // A short flick that started a swipe is not a tap.
+                    if phase == Phase::Idle && quick && !swiping_in && !moved {
                         out.effects.push(if self.zones[zone].has_tap {
                             Effect::ZoneTap { zone }
                         } else {
@@ -442,6 +451,7 @@ impl Gesture {
             y0: t.y,
             t0: now_ms,
             swiping_in: false,
+            moved: false,
         }
     }
 
@@ -460,6 +470,8 @@ impl Gesture {
         let z = &self.zones[zone];
         let (along, inward) = travel(z.edge, x0, y0, t);
         let quick = now_ms.saturating_sub(t0) <= SWIPE_IN_MS;
+        let was_moved = matches!(self.phase, Phase::Pending { moved: true, .. });
+        let moved = was_moved || along.abs().max(inward.abs()) >= self.threshold / 2.0;
         let pending = |swiping_in| Phase::Pending {
             slot,
             id,
@@ -468,6 +480,7 @@ impl Gesture {
             y0,
             t0,
             swiping_in,
+            moved,
         };
         if inward.abs() >= self.threshold && inward.abs() > along.abs() {
             if !(z.has_swipe_in && quick && inward > 0.0) {
@@ -890,6 +903,25 @@ cmd_down = "left"
             (None, Phase::Passthrough),
             "too slow"
         );
+    }
+
+    #[test]
+    fn a_short_inward_flick_is_not_a_tap() {
+        let mut g = rail("cmd_swipe_in = \"s\"\ncmd_tap = \"t\"");
+        g.frame(&[t(2.0, 50.0)], false, 0);
+        g.frame(&[t(10.0, 50.0)], false, 40);
+        let out = g.frame(&[], false, 80);
+        assert!(out.effects.is_empty(), "{:?}", out.effects);
+    }
+
+    #[test]
+    fn a_finger_that_starts_to_slide_does_not_hold() {
+        let mut g = rail("cmd_hold = \"h\"");
+        g.frame(&[t(4.0, 50.0)], false, 0);
+        g.frame(&[t(4.0, 48.0)], false, 100); // 2%: under the threshold, over half of it
+        assert_eq!(g.deadline(), None);
+        assert!(g.tick(HOLD_MS + 50).effects.is_empty());
+        assert_eq!(steps(&g.frame(&[t(4.0, 46.0)], false, 700)), vec![true]);
     }
 
     #[test]

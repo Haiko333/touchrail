@@ -167,6 +167,9 @@ impl Corner {
     }
 }
 
+/// Below this, corners would be too small to hit.
+const MIN_CORNER: f64 = 3.0;
+
 fn default_threshold() -> f64 {
     3.0
 }
@@ -219,7 +222,26 @@ impl Config {
             }
             z.validate().map_err(|e| format!("zone[{i}]: {e}"))?;
         }
+        if !self.corners.is_empty() && self.dead_corner_percent < MIN_CORNER {
+            return Err(format!(
+                "[[corner]] needs dead_corner_percent >= {MIN_CORNER}: it is the corners' size"
+            ));
+        }
+        for (i, a) in self.zones.iter().enumerate() {
+            for (j, b) in self.zones.iter().enumerate().skip(i + 1) {
+                let (a0, a1) = a.span(self.dead_corner_percent);
+                let (b0, b1) = b.span(self.dead_corner_percent);
+                if a.edge == b.edge && a0 < b1 && b0 < a1 {
+                    return Err(format!(
+                        "zone[{i}] and zone[{j}] overlap on the same edge: set from_percent/to_percent"
+                    ));
+                }
+            }
+        }
         for (i, c) in self.corners.iter().enumerate() {
+            if self.corners[..i].iter().any(|d| d.position == c.position) {
+                return Err(format!("corner[{i}]: two corners at {:?}", c.position));
+            }
             match one_of("tap", c.tap, &c.cmd_tap) {
                 Ok(Some(_)) => {}
                 Ok(None) => return Err(format!("corner[{i}]: needs tap or cmd_tap")),
@@ -341,6 +363,19 @@ mod tests {
         assert_eq!(c.corners[0].tap(), Once::Action(OnceAction::PlayPause));
         assert!(Config::parse("[[corner]]\nposition = \"top-left\"").is_err());
         assert!(Config::parse("[[corner]]\nposition = \"middle\"\ntap = \"mute\"").is_err());
+    }
+
+    #[test]
+    fn rejects_overlapping_rails_duplicate_corners_and_tiny_corners() {
+        let two = format!("{ZONE}action = \"volume\"\n{ZONE}action = \"brightness\"\n");
+        assert!(Config::parse(&two).unwrap_err().contains("overlap"));
+        let split = format!(
+            "{ZONE}action = \"volume\"\nto_percent = 50.0\n{ZONE}action = \"brightness\"\nfrom_percent = 50.0\n"
+        );
+        assert!(Config::parse(&split).is_ok(), "touching is not overlapping");
+        let corner = "[[corner]]\nposition = \"top-left\"\ntap = \"mute\"\n";
+        assert!(Config::parse(&format!("{corner}{corner}")).is_err());
+        assert!(Config::parse(&format!("dead_corner_percent = 0.0\n{corner}")).is_err());
     }
 
     #[test]
