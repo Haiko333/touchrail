@@ -9,7 +9,7 @@ repository = "https://github.com/Haiko333/touchrail"
 readme = "README.md"
 keywords = ["touchpad", "evdev", "uinput", "wayland", "gestures"]
 categories = ["command-line-utilities", "hardware-support"]
-exclude = [".github/", "pkg/"]
+exclude = [".github/", "pkg/", "docs/"]
 
 [dependencies]
 evdev = "0.13"

@@ -6,8 +6,10 @@ It works the same on KDE Plasma, GNOME, Hyprland, Sway and other desktops.
 Everywhere else, the touchpad works exactly as before: pointer, clicks, two-finger
 scroll and your compositor's gestures.
 
-<!-- TODO: replace with docs/demo.gif, a short recording of a slide on each edge with the OSD. -->
-> *Demo GIF coming soon.*
+![touchrail: a finger sliding on the left edge changes the volume while the gesture state and debug log update; the rest of the pad moves the pointer; taps, holds, inward swipes and corner taps trigger actions](docs/demo.gif)
+
+▶ [Watch the full technical walkthrough (40 s)](docs/demo.mp4): the event pipeline,
+the gesture state machine and the evdev frames of a click.
 
 - **Sliders and swipes** on the left, right, top and bottom edges, with optional
   acceleration, plus taps, holds and inward swipes on rails, and taps in corners.
