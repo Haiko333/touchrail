@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-14
+
+### Added
+
+- `touchrail config`: a local web page to see and edit the config. It draws the
+  touchpad to scale with its rails and corners, shows what each action runs on the
+  machine, and applies changes by rewriting `config.toml` (comments kept) and reloading
+  the daemon. In English and French. Localhost only, opened through a private file
+  so no secret appears in a command line; it stops when the page closes.
+- The demo video shows the config page.
+
 ## [0.2.0] - 2026-12-14
 
 ### Added
@@ -48,6 +59,7 @@ All notable changes to this project are documented here. The format follows
 - systemd user service, udev rule for seat-based access, uinput autoload, and an AUR
   `PKGBUILD` (`touchrail-git`).
 
-[Unreleased]: https://github.com/Haiko333/touchrail/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Haiko333/touchrail/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Haiko333/touchrail/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Haiko333/touchrail/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Haiko333/touchrail/releases/tag/v0.1.0

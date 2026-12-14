@@ -1,11 +1,11 @@
 use crate::catalog::{OnceAction, PairAction};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 pub const DEFAULT_CONFIG: &str = include_str!("../config.example.toml");
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Edge {
     Left,
@@ -14,7 +14,7 @@ pub enum Edge {
     Bottom,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     /// Run a command once per step_distance travelled, while the finger moves.
@@ -38,33 +38,44 @@ pub enum Once {
     Cmd(String),
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Zone {
     pub edge: Edge,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_slider")]
     pub mode: Mode,
     pub width_percent: f64,
     pub step_distance_percent: f64,
     /// Sliders only: 0 keeps one step per distance, higher values add steps on fast moves.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub acceleration: f64,
     /// Where the rail starts and ends along its edge, from the top (left/right edges)
     /// or from the left (top/bottom edges). Default: the edge minus its dead corners.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub from_percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub to_percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     action: Option<PairAction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     cmd_up: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     cmd_down: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     tap: Option<OnceAction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     cmd_tap: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     hold: Option<OnceAction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     cmd_hold: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     swipe_in: Option<OnceAction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     cmd_swipe_in: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Position {
     TopLeft,
@@ -73,17 +84,20 @@ pub enum Position {
     BottomRight,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Corner {
     pub position: Position,
+    #[serde(skip_serializing_if = "Option::is_none")]
     tap: Option<OnceAction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     cmd_tap: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub device: Option<String>,
     #[serde(default = "default_threshold")]
     pub threshold_percent: f64,
@@ -91,7 +105,7 @@ pub struct Config {
     pub dead_corner_percent: f64,
     #[serde(rename = "zone", default)]
     pub zones: Vec<Zone>,
-    #[serde(rename = "corner", default)]
+    #[serde(rename = "corner", default, skip_serializing_if = "Vec::is_empty")]
     pub corners: Vec<Corner>,
 }
 
@@ -167,6 +181,17 @@ impl Corner {
     }
 }
 
+fn is_slider(m: &Mode) -> bool {
+    *m == Mode::Slider
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
+/// More rails than this cannot fit on four edges in a usable way.
+const MAX_ZONES: usize = 16;
+
 /// Below this, corners would be too small to hit.
 const MIN_CORNER: f64 = 3.0;
 
@@ -185,7 +210,7 @@ impl Config {
         Ok(config)
     }
 
-    fn validate(&self) -> Result<(), String> {
+    pub fn validate(&self) -> Result<(), String> {
         let in_range = |name: &str, v: f64, lo: f64, hi: f64| {
             if v.is_finite() && v >= lo && v <= hi {
                 Ok(())
@@ -221,6 +246,9 @@ impl Config {
                 return Err(format!("zone[{i}]: from_percent must be below to_percent"));
             }
             z.validate().map_err(|e| format!("zone[{i}]: {e}"))?;
+        }
+        if self.zones.len() > MAX_ZONES {
+            return Err(format!("at most {MAX_ZONES} zones"));
         }
         if !self.corners.is_empty() && self.dead_corner_percent < MIN_CORNER {
             return Err(format!(

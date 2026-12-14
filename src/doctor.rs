@@ -109,7 +109,7 @@ fn first_word(cmd: &str) -> Option<&str> {
     cmd.split_whitespace().find(|w| !w.contains('='))
 }
 
-fn systemctl(verb: &str) -> String {
+pub fn systemctl(verb: &str) -> String {
     Command::new("systemctl")
         .args(["--user", verb, "touchrail.service"])
         .output()

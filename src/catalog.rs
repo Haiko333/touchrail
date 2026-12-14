@@ -6,7 +6,7 @@
 //! not bound there, and for actions that have no key at all.
 
 use evdev::KeyCode;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// A key, and the name Hyprland gives it in `hyprctl binds`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,7 +35,7 @@ const fn run(cmd: &'static str, needs: &'static str) -> Option<Fallback> {
 }
 
 /// Actions for sliders and swipes: one direction up (or right), one down (or left).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PairAction {
     Volume,
@@ -46,7 +46,7 @@ pub enum PairAction {
 }
 
 /// Actions for taps, holds, inward swipes and corners.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OnceAction {
     Mute,

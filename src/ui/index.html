@@ -1,0 +1,681 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="touchrail-token" content="__TOUCHRAIL_TOKEN__">
+<title>touchrail config</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='7' width='26' height='18' rx='5' fill='none' stroke='%23333' stroke-width='3'/%3E%3Crect x='6' y='10' width='4' height='12' rx='1.5' fill='%23e5532d'/%3E%3C/svg%3E">
+<script>try{var t=localStorage.getItem('touchrail-theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<style>
+@font-face { font-family: "Bricolage"; src: url(/font.woff2) format("woff2"); font-weight: 200 800; font-stretch: 75% 100%; font-display: swap; }
+:root {
+  color-scheme: light;
+  --paper: oklch(0.972 0.003 250);
+  --sheet: oklch(0.995 0 0);
+  --ink: oklch(0.22 0.01 260);
+  --ink-2: oklch(0.47 0.012 260);
+  --line: oklch(0.88 0.006 260);
+  --line-2: oklch(0.72 0.008 260);
+  --signal: oklch(0.66 0.2 38);
+  --signal-ink: oklch(0.52 0.19 38);
+  --signal-soft: oklch(0.66 0.2 38 / 0.13);
+  --signal-strong: oklch(0.66 0.2 38 / 0.28);
+  --ok: oklch(0.55 0.13 155);
+  --warn: oklch(0.55 0.13 70);
+  --err: oklch(0.55 0.19 27);
+  --hatch: oklch(0.85 0.006 260);
+  --f: "Bricolage", system-ui, sans-serif;
+  --mono: ui-monospace, "JetBrains Mono", "Cascadia Code", monospace;
+  --ease: cubic-bezier(.2,.7,.2,1);
+  --fast: 140ms; --mid: 220ms;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) {
+  color-scheme: dark;
+  --paper: oklch(0.19 0.006 260); --sheet: oklch(0.235 0.007 260); --ink: oklch(0.94 0.005 260);
+  --ink-2: oklch(0.74 0.01 260); --line: oklch(0.33 0.008 260); --line-2: oklch(0.52 0.01 260);
+  --signal: oklch(0.72 0.18 42); --signal-ink: oklch(0.78 0.16 45); --signal-soft: oklch(0.72 0.18 42 / 0.18);
+  --signal-strong: oklch(0.72 0.18 42 / 0.34); --ok: oklch(0.75 0.14 155); --warn: oklch(0.8 0.13 75); --err: oklch(0.72 0.17 27);
+  --hatch: oklch(0.34 0.008 260);
+} }
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --paper: oklch(0.19 0.006 260); --sheet: oklch(0.235 0.007 260); --ink: oklch(0.94 0.005 260);
+  --ink-2: oklch(0.74 0.01 260); --line: oklch(0.33 0.008 260); --line-2: oklch(0.52 0.01 260);
+  --signal: oklch(0.72 0.18 42); --signal-ink: oklch(0.78 0.16 45); --signal-soft: oklch(0.72 0.18 42 / 0.18);
+  --signal-strong: oklch(0.72 0.18 42 / 0.34); --ok: oklch(0.75 0.14 155); --warn: oklch(0.8 0.13 75); --err: oklch(0.72 0.17 27);
+  --hatch: oklch(0.34 0.008 260);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--paper); color: var(--ink); font: 400 15px/1.5 var(--f); -webkit-font-smoothing: antialiased; min-height: 100vh; display: flex; flex-direction: column; }
+button, select, input { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+.top { display: flex; align-items: center; gap: 12px 22px; padding: 16px 32px; border-bottom: 1px solid var(--line); background: var(--sheet); flex-wrap: wrap; }
+.brand { font-weight: 800; font-size: 20px; letter-spacing: -0.02em; display: flex; align-items: center; gap: 10px; }
+.brand i { width: 18px; height: 12px; border: 2px solid var(--ink); border-radius: 3px; position: relative; }
+.brand i::before { content: ""; position: absolute; left: 1px; top: 1px; bottom: 1px; width: 3px; background: var(--signal); border-radius: 1px; }
+.status { display: flex; gap: 6px 18px; color: var(--ink-2); font-size: 13.5px; flex-wrap: wrap; flex: 1; min-width: 0; }
+.status b { color: var(--ink); font-weight: 600; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); margin-right: 6px; vertical-align: 1px; }
+.dot.warn { background: var(--warn); }
+.btn { height: 38px; padding: 0 15px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--sheet); cursor: pointer; font-weight: 600; white-space: nowrap; transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease); }
+.btn:hover { background: var(--paper); }
+.btn:active { transform: translateY(1px); }
+.btn--primary { background: var(--ink); color: var(--sheet); border-color: var(--ink); }
+.btn--primary:hover { background: var(--ink); filter: brightness(1.15); }
+.btn--ghost { border-color: transparent; background: transparent; color: var(--ink-2); }
+.btn--danger { color: var(--err); }
+.btn:disabled { cursor: not-allowed; background: var(--paper); color: var(--ink-2); border-color: var(--line); filter: none; transform: none; }
+.icon-btn { width: 38px; padding: 0; display: inline-grid; place-items: center; }
+main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 400px; }
+.stage { padding: 36px 40px 32px; display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.stage h1 { margin: 0; font-size: clamp(28px, 3.2vw, 44px); line-height: 1.02; font-weight: 750; letter-spacing: -0.03em; font-stretch: 85%; max-width: 18ch; overflow-wrap: break-word; }
+.stage h1 em { font-style: normal; color: var(--signal-ink); }
+.diagram svg { width: 100%; height: auto; display: block; max-height: 60vh; }
+.pad-outline { fill: var(--sheet); stroke: var(--ink); stroke-width: 2; }
+.dead { fill: url(#hatch); }
+.target { cursor: pointer; outline: none; }
+.target .hit { fill: var(--signal-soft); stroke: var(--signal); stroke-width: 2; transition: fill var(--mid) var(--ease); }
+.target:hover .hit { fill: var(--signal-strong); }
+.target.is-free .hit { fill: transparent; stroke: var(--line-2); stroke-dasharray: 5 5; }
+.target.is-free:hover .hit { fill: var(--signal-soft); }
+.target.is-corner .hit { fill: transparent; stroke: transparent; }
+.target.is-corner.is-set .hit { fill: var(--signal-soft); stroke: var(--signal); }
+.target.is-sel .hit { fill: var(--signal-strong); stroke-width: 3; }
+.target.is-sel.is-free .hit, .target.is-sel.is-corner .hit { stroke: var(--signal); stroke-dasharray: none; }
+.target:focus-visible .hit { stroke: var(--ink); stroke-width: 3; }
+.lead { stroke: var(--ink); stroke-width: 1.5; fill: none; }
+.lead.free { stroke: var(--line-2); }
+.intro .lead { stroke-dasharray: 600; stroke-dashoffset: 600; animation: draw 900ms var(--ease) both; animation-delay: calc(var(--i) * 160ms); }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+.label .name { font-size: 22px; font-weight: 750; fill: var(--ink); letter-spacing: -0.01em; }
+.label .sub { font-size: 13px; fill: var(--ink-2); }
+.label.free .name { font-size: 16px; font-weight: 650; fill: var(--ink-2); }
+.intro .label { animation: rise 500ms var(--ease) both; animation-delay: calc(260ms + var(--i) * 160ms); }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+.finger { fill: var(--sheet); stroke: var(--ink); stroke-width: 2; pointer-events: none; }
+.finger.v { animation: slide-v 2.6s var(--ease) 1s infinite; }
+.finger.h { animation: slide-h 2.6s var(--ease) 1s infinite; }
+@keyframes slide-v { 0%, 12% { transform: translateY(0); opacity: 0; } 18% { opacity: 1; } 70% { transform: translateY(calc(var(--d) * -1px)); opacity: 1; } 80%, 100% { transform: translateY(calc(var(--d) * -1px)); opacity: 0; } }
+@keyframes slide-h { 0%, 12% { transform: translateX(0); opacity: 0; } 18% { opacity: 1; } 70% { transform: translateX(calc(var(--d) * 1px)); opacity: 1; } 80%, 100% { transform: translateX(calc(var(--d) * 1px)); opacity: 0; } }
+.list { display: none; margin: 0; padding: 0; list-style: none; }
+.list li { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.list li span:last-child { color: var(--ink-2); text-align: right; }
+.under { display: flex; gap: 18px 40px; flex-wrap: wrap; align-items: flex-end; }
+.legend { display: flex; gap: 8px 22px; color: var(--ink-2); font-size: 13px; flex-wrap: wrap; flex: 1; }
+.legend span::before { content: ""; display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 7px; vertical-align: -1px; background: var(--signal-soft); border: 2px solid var(--signal); }
+.legend span.off::before { background: transparent; border: 2px dashed var(--line-2); }
+.legend span.dead::before { background: repeating-linear-gradient(45deg, var(--hatch) 0 3px, transparent 3px 6px); border: 1px solid var(--line-2); }
+.detect { display: flex; gap: 24px; flex-wrap: wrap; }
+.detect .field { width: 220px; }
+aside { background: var(--sheet); border-left: 1px solid var(--line); padding: 26px 28px 22px; display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.crumb { color: var(--ink-2); font-size: 13px; }
+aside h2 { margin: 2px 0 0; font-size: 26px; font-weight: 750; letter-spacing: -0.02em; font-stretch: 88%; line-height: 1.1; }
+.panel { display: flex; flex-direction: column; gap: 18px; animation: fade var(--mid) var(--ease); }
+@keyframes fade { from { opacity: 0; } }
+.field { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.field > label, .field > .lbl { font-weight: 600; font-size: 14px; }
+.hint { color: var(--ink-2); font-size: 13px; margin: 0; }
+select, input[type=text], input[type=number] { height: 40px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--sheet); padding: 0 12px; width: 100%; min-width: 0; }
+input[type=text] { font-family: var(--mono); font-size: 13px; }
+.resolve { font: 500 12.5px/1.55 var(--mono); color: var(--ink-2); background: var(--paper); border-radius: 8px; padding: 9px 11px; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: 2px; }
+.resolve b { color: var(--ink); font-weight: 600; }
+.resolve .bad { color: var(--err); }
+.row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.range { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.range input { flex: 1; min-width: 0; accent-color: var(--signal); }
+.range output { font-weight: 600; font-variant-numeric: tabular-nums; min-width: 4ch; text-align: right; }
+.seg.lang button { height: 30px; padding: 0 10px; }
+.seg { align-self: flex-start; display: inline-flex; border: 1px solid var(--line-2); border-radius: 10px; padding: 3px; gap: 3px; }
+.seg button { height: 32px; border: 0; border-radius: 7px; background: transparent; padding: 0 14px; cursor: pointer; font-weight: 600; color: var(--ink-2); }
+.seg button[aria-pressed=true] { background: var(--ink); color: var(--sheet); }
+hr { border: 0; border-top: 1px solid var(--line); margin: 0; width: 100%; }
+.gest { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px 12px; align-items: center; }
+.gest > span { font-weight: 600; font-size: 14px; }
+.gest > input { grid-column: 2; }
+.note { border-radius: 10px; padding: 10px 12px; font-size: 13.5px; background: oklch(from var(--warn) l c h / 0.14); }
+.note.err { background: oklch(from var(--err) l c h / 0.13); }
+.foot { margin-top: auto; display: flex; gap: 10px; align-items: center; padding: 14px 0 4px; background: var(--sheet); border-top: 1px solid var(--line); }
+@media (min-width: 981px) { .foot { position: sticky; bottom: 0; } }
+.foot p { margin: 0 auto 0 0; color: var(--ink-2); font-size: 13px; }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--ink); color: var(--sheet); padding: 12px 18px; border-radius: 12px; font-weight: 600; box-shadow: 0 10px 30px oklch(0 0 0 / .25); animation: toast 260ms var(--ease); z-index: 10; max-width: calc(100vw - 32px); }
+.toast.err { background: var(--err); }
+@keyframes toast { from { opacity: 0; transform: translate(-50%, 8px); } }
+.gone { padding: 80px 32px; text-align: center; }
+@media (max-width: 980px) {
+  main { grid-template-columns: 1fr; }
+  aside { border-left: 0; border-top: 1px solid var(--line); }
+  .stage { padding: 24px 20px; }
+  .top { padding: 14px 20px; }
+}
+@media (max-width: 640px) {
+  .label, .lead { display: none; }
+  .status { order: 3; flex-basis: 100%; }
+  .status .path { display: none; }
+  .brand { flex: 1; }
+  .list { display: block; }
+  .row { grid-template-columns: 1fr; }
+  .detect .field { width: 100%; }
+  .foot { flex-wrap: wrap; } .foot p { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .intro .lead, .intro .label, .panel, .toast { animation: none; stroke-dashoffset: 0; }
+  .finger { display: none; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><i aria-hidden="true"></i>touchrail</div>
+  <div class="status" id="status" aria-live="polite"></div>
+  <div class="seg lang" role="group" id="lang"><button type="button" data-lang="en">EN</button><button type="button" data-lang="fr">FR</button></div>
+  <button class="btn icon-btn" id="theme" type="button">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"/></svg>
+  </button>
+</header>
+<main id="app">
+  <section class="stage">
+    <h1 id="title"></h1>
+    <div class="diagram" id="diagram"></div>
+    <ul class="list" id="list" aria-label="Rails"></ul>
+    <div class="under">
+      <div class="legend" id="legend"></div>
+      <div class="detect" id="detect"></div>
+    </div>
+  </section>
+  <aside id="side" aria-label="Editor"></aside>
+</main>
+<script>
+"use strict";
+/* ---- words ---- */
+const I18N = {
+  en: {
+    title: ["Your touchpad, ", "edge by edge."],
+    running: "Running", reloadsOnApply: " · reloads on apply", notRunning: "Not running",
+    startIt: " · start it: systemctl --user start touchrail", noPad: "No touchpad found",
+    hyprland: n => `Hyprland · ${n} media keys bound`, desktopKeys: "Media keys handled by your desktop",
+    themeLabel: "Switch light or dark theme", langLabel: "Language",
+    legendRail: "Rail", legendFree: "Free edge", legendDead: "Dead corner",
+    startAfter: "Start after", deadCorners: "Dead corners",
+    edge: { left: "Left", right: "Right", top: "Top", bottom: "Bottom" },
+    corner: { "top-left": "Top-left", "top-right": "Top-right", "bottom-left": "Bottom-left", "bottom-right": "Bottom-right" },
+    edgeName: e => `${I18N.en.edge[e]} edge`, railName: e => `${I18N.en.edge[e]} rail`, cornerName: p => `${I18N.en.corner[p]} corner`,
+    freeLabel: e => e === "bottom" ? "Bottom edge — click area" : `${I18N.en.edge[e]} edge — free`,
+    freeList: e => e === "bottom" ? "free, your click area" : "free", notUsed: "not used",
+    actions: { volume: "Volume", brightness: "Brightness", keyboard_backlight: "Keyboard backlight", track: "Track", workspace: "Workspace" },
+    once: { mute: "Mute", mic_mute: "Mic mute", play_pause: "Play / pause", next_track: "Next track", previous_track: "Previous track" },
+    command: "Command", customCommand: "Custom command…", notHere: " (not on this machine)",
+    gTap: "tap", gHold: "hold", gSwipe: "swipe in", cmdWord: "command",
+    onceShort: { mute: "mute", mic_mute: "mic", play_pause: "play/pause", next_track: "next", previous_track: "previous" },
+    slideToChange: "slide to change", swipeToTrigger: "swipe to trigger",
+    editing: "Editing", slide: "Slide", up: "Up", down: "Down", right: "Right", left: "Left",
+    mode: "Mode", slider: "Slider", swipe: "Swipe",
+    sliderHint: "One step every step distance, while the finger moves.", swipeHint: "One step once the finger travels the step distance.",
+    width: "Width", step: "Step", trigger: "Trigger", accel: "Acceleration on fast slides", from: "From", to: "To",
+    tap: "Tap", hold: "Hold 0.6 s", swipeIn: "Swipe in", click: "Click (default)", nothing: "Nothing", nothingCorner: "Nothing (ordinary touch)",
+    onMachine: "On this machine:", presses: "presses", runs: "runs", unavailable: "unavailable:",
+    slideUp: "slide up", slideDown: "slide down", slideRight: "slide right", slideLeft: "slide left",
+    remove: "Remove this rail", freeEdge: "Free edge", addRail: "Add a rail", chooseAction: "Choose an action…",
+    clickpadNote: "On a clickpad, this is where you press to click. A rail here would take the finger you rest before clicking.",
+    addHintH: "Sliding right runs “up”, sliding left runs “down”.", addHintV: "Sliding up runs “up”, sliding down runs “down”.",
+    cornerCrumb: "Corner", cornerHint: d => `A short tap in this corner. The corner is ${d}% of the width and height (dead corners).`,
+    cornerTooSmall: "Corners need dead corners of at least 3%.",
+    noChanges: "No changes", changes: n => `${n} change${n > 1 ? "s" : ""} to apply`, applying: "Applying…", reset: "Reset", apply: "Apply",
+    saved: "Saved, touchrail reloaded.", savedIdle: "Saved. touchrail is not running: start it to use the new config.",
+    notSaved: "Not saved: ", noAccess: "This page has no access: run touchrail config again.", stopped: "touchrail config stopped.",
+    stoppedToast: "touchrail config stopped. Run it again to keep editing.",
+    configError: "Your config has an error", fixIt: "Fix it in the file, then reload this page.", unreachable: "Cannot reach touchrail",
+    diagram: "Touchpad diagram", railsList: "Rails", cmdAria: k => `${k} command`,
+  },
+  fr: {
+    title: ["Votre touchpad, ", "bord par bord."],
+    running: "En marche", reloadsOnApply: " · rechargé quand vous appliquez", notRunning: "Arrêté",
+    startIt: " · lancez-le : systemctl --user start touchrail", noPad: "Aucun touchpad trouvé",
+    hyprland: n => `Hyprland · ${n} touches multimédia liées`, desktopKeys: "Touches multimédia gérées par votre bureau",
+    themeLabel: "Passer en thème clair ou sombre", langLabel: "Langue",
+    legendRail: "Rail", legendFree: "Bord libre", legendDead: "Coin mort",
+    startAfter: "Déclenchement après", deadCorners: "Coins morts",
+    edge: { left: "gauche", right: "droit", top: "haut", bottom: "bas" },
+    corner: { "top-left": "haut-gauche", "top-right": "haut-droit", "bottom-left": "bas-gauche", "bottom-right": "bas-droit" },
+    edgeName: e => `Bord ${I18N.fr.edge[e]}`, railName: e => `Rail ${I18N.fr.edge[e]}`, cornerName: p => `Coin ${I18N.fr.corner[p]}`,
+    freeLabel: e => e === "bottom" ? "Bord bas — zone de clic" : `Bord ${I18N.fr.edge[e]} — libre`,
+    freeList: e => e === "bottom" ? "libre, votre zone de clic" : "libre", notUsed: "inutilisé",
+    actions: { volume: "Volume", brightness: "Luminosité", keyboard_backlight: "Rétroéclairage clavier", track: "Piste", workspace: "Bureau virtuel" },
+    once: { mute: "Couper le son", mic_mute: "Couper le micro", play_pause: "Lecture / pause", next_track: "Piste suivante", previous_track: "Piste précédente" },
+    command: "Commande", customCommand: "Commande personnalisée…", notHere: " (indisponible ici)",
+    gTap: "tap", gHold: "appui long", gSwipe: "swipe vers l'intérieur", cmdWord: "commande",
+    onceShort: { mute: "muet", mic_mute: "micro", play_pause: "lecture", next_track: "suivante", previous_track: "précédente" },
+    gHoldShort: "appui", gSwipeShort: "swipe",
+    slideToChange: "glisser pour régler", swipeToTrigger: "glisser pour déclencher",
+    editing: "Modification", slide: "Glissement", up: "Haut", down: "Bas", right: "Droite", left: "Gauche",
+    mode: "Mode", slider: "Curseur", swipe: "Swipe",
+    sliderHint: "Un cran à chaque pas parcouru, tant que le doigt bouge.", swipeHint: "Un seul cran quand le doigt a parcouru le pas.",
+    width: "Largeur", step: "Pas", trigger: "Déclenchement", accel: "Accélération sur les glissements rapides", from: "De", to: "À",
+    tap: "Tap", hold: "Appui 0,6 s", swipeIn: "Swipe vers l'intérieur", click: "Clic (par défaut)", nothing: "Rien", nothingCorner: "Rien (toucher normal)",
+    onMachine: "Sur cette machine :", presses: "appuie sur", runs: "lance", unavailable: "indisponible :",
+    slideUp: "glisser vers le haut", slideDown: "glisser vers le bas", slideRight: "glisser vers la droite", slideLeft: "glisser vers la gauche",
+    remove: "Supprimer ce rail", freeEdge: "Bord libre", addRail: "Ajouter un rail", chooseAction: "Choisir une action…",
+    clickpadNote: "Sur un clickpad, c'est ici que vous appuyez pour cliquer. Un rail ici prendrait le doigt que vous posez avant de cliquer.",
+    addHintH: "Glisser vers la droite lance « haut », vers la gauche lance « bas ».", addHintV: "Glisser vers le haut lance « haut », vers le bas lance « bas ».",
+    cornerCrumb: "Coin", cornerHint: d => `Un tap bref dans ce coin. Le coin mesure ${d} % de la largeur et de la hauteur (coins morts).`,
+    cornerTooSmall: "Les coins demandent des coins morts d'au moins 3 %.",
+    noChanges: "Aucun changement", changes: n => `${n} modification${n > 1 ? "s" : ""} à appliquer`, applying: "Application…", reset: "Annuler", apply: "Appliquer",
+    saved: "Enregistré, touchrail rechargé.", savedIdle: "Enregistré. touchrail est arrêté : lancez-le pour utiliser la nouvelle config.",
+    notSaved: "Non enregistré : ", noAccess: "Cette page n'a plus accès : relancez touchrail config.", stopped: "touchrail config s'est arrêté.",
+    stoppedToast: "touchrail config s'est arrêté. Relancez-le pour continuer.",
+    configError: "Votre config contient une erreur", fixIt: "Corrigez-la dans le fichier, puis rechargez la page.", unreachable: "Impossible de joindre touchrail",
+    diagram: "Schéma du touchpad", railsList: "Rails", cmdAria: k => `commande ${k}`,
+  },
+};
+let lang = (() => { try { const l = localStorage.getItem("touchrail-lang"); if (I18N[l]) return l; } catch (e) {} return navigator.language.startsWith("fr") ? "fr" : "en"; })();
+const T = () => I18N[lang];
+const pct = v => lang === "fr" ? String(v).replace(".", ",") + " %" : v + "%";
+
+const EDGES = ["left", "right", "top", "bottom"];
+const CORNERS = ["top-left", "top-right", "bottom-left", "bottom-right"];
+const PAD = { x: 220, y: 86, w: 460, h: 300 };
+
+// The server puts the token in the first page it serves; a reload uses the stored copy.
+let token = document.querySelector('meta[name="touchrail-token"]').content;
+try { if (token) sessionStorage.setItem("touchrail-token", token); else token = sessionStorage.getItem("touchrail-token"); } catch (e) {}
+if (location.search) history.replaceState(null, "", "/");
+
+let state = null, saved = null, cfg = null, plan = null, sel = null, checkError = null, intro = true, busy = false;
+
+function h(tag, attrs, ...kids) {
+  const svg = ["svg","g","rect","path","text","circle","defs","pattern","line","tspan"].includes(tag);
+  const el = svg ? document.createElementNS("http://www.w3.org/2000/svg", tag) : document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "text") el.textContent = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  return el;
+}
+const clone = v => JSON.parse(JSON.stringify(v));
+
+async function api(path, body) {
+  const res = await fetch(path, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { "X-Touchrail-Token": token || "", ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(res.status === 403 ? T().noAccess : T().stopped);
+  return res.status === 204 ? null : res.json();
+}
+
+function toast(msg, err) {
+  document.querySelectorAll(".toast").forEach(t => t.remove());
+  const t = h("div", { class: "toast" + (err ? " err" : ""), role: "status" }, msg);
+  document.body.append(t);
+  setTimeout(() => t.remove(), 4200);
+}
+
+/* ---- config helpers ---- */
+const zonesOn = edge => cfg.zone.map((z, i) => [z, i]).filter(([z]) => z.edge === edge);
+const span = z => [z.from_percent ?? cfg.dead_corner_percent, z.to_percent ?? 100 - cfg.dead_corner_percent];
+const once = (o, key) => o[key] ? { kind: "action", value: o[key] } : o["cmd_" + key] != null ? { kind: "cmd", value: o["cmd_" + key] } : null;
+function setOnce(o, key, choice, cmd) {
+  delete o[key]; delete o["cmd_" + key];
+  if (choice === "cmd") o["cmd_" + key] = cmd ?? "";
+  else if (choice) o[key] = choice;
+}
+const slideName = z => z.action ? T().actions[z.action] : T().command;
+const short = (t, n) => t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t;
+function gestureLine(z) {
+  const parts = [];
+  const t = T();
+  // Short words: this line sits beside the drawing and must not run into it.
+  for (const [k, label] of [["tap", t.gTap], ["hold", t.gHoldShort ?? t.gHold], ["swipe_in", t.gSwipeShort ?? t.gSwipe]]) {
+    const o = once(z, k);
+    if (o) parts.push(label + (lang === "fr" ? " : " : ": ") + (o.kind === "action" ? t.onceShort[o.value] : t.cmdWord));
+  }
+  if (parts.length) return short(parts.join(" · "), 30);
+  if (!z.action && z.cmd_up) return short(z.cmd_up, 30);
+  return z.mode === "swipe" ? T().swipeToTrigger : T().slideToChange;
+}
+function changes() {
+  if (!saved || !cfg) return 0;
+  let n = 0;
+  const a = saved, b = cfg;
+  if (a.threshold_percent !== b.threshold_percent) n++;
+  if (a.dead_corner_percent !== b.dead_corner_percent) n++;
+  const max = Math.max(a.zone.length, b.zone.length);
+  for (let i = 0; i < max; i++) if (JSON.stringify(a.zone[i]) !== JSON.stringify(b.zone[i])) n++;
+  if (JSON.stringify(a.corner || []) !== JSON.stringify(b.corner || [])) n++;
+  return n;
+}
+
+/* ---- diagram ---- */
+function railRect(z) {
+  const [from, to] = span(z), inset = 6;
+  const W = PAD.w, H = PAD.h, w = z.width_percent / 100;
+  switch (z.edge) {
+    case "left": return { x: PAD.x + inset, y: PAD.y + from / 100 * H, w: w * W - inset, h: (to - from) / 100 * H };
+    case "right": return { x: PAD.x + W - w * W, y: PAD.y + from / 100 * H, w: w * W - inset, h: (to - from) / 100 * H };
+    case "top": return { x: PAD.x + from / 100 * W, y: PAD.y + inset, w: (to - from) / 100 * W, h: w * H - inset };
+    default: return { x: PAD.x + from / 100 * W, y: PAD.y + H - w * H, w: (to - from) / 100 * W, h: w * H - inset };
+  }
+}
+function freeRect(edge) {
+  const d = cfg.dead_corner_percent / 100, W = PAD.w, H = PAD.h, t = 22, inset = 6;
+  switch (edge) {
+    case "left": return { x: PAD.x + inset, y: PAD.y + d * H, w: t, h: (1 - 2 * d) * H };
+    case "right": return { x: PAD.x + W - inset - t, y: PAD.y + d * H, w: t, h: (1 - 2 * d) * H };
+    case "top": return { x: PAD.x + d * W, y: PAD.y + inset, w: (1 - 2 * d) * W, h: t };
+    default: return { x: PAD.x + d * W, y: PAD.y + H - inset - t, w: (1 - 2 * d) * W, h: t };
+  }
+}
+function cornerRect(pos) {
+  const d = Math.max(cfg.dead_corner_percent, 3) / 100, w = d * PAD.w, hh = d * PAD.h;
+  return { x: pos.includes("left") ? PAD.x : PAD.x + PAD.w - w, y: pos.includes("top") ? PAD.y : PAD.y + PAD.h - hh, w, h: hh };
+}
+function leader(edge, r, i, free, name, sub) {
+  const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+  let d, tx, ty, anchor;
+  // Side labels sit above the end of their leader, so long names never leave the drawing.
+  if (edge === "left") { d = `M${r.x} ${cy} H160 V${cy - 40} H12`; tx = 12; ty = cy - 74; anchor = "start"; }
+  else if (edge === "right") { d = `M${r.x + r.w} ${cy} H740 V${cy - 40} H888`; tx = 888; ty = cy - 74; anchor = "end"; }
+  else if (edge === "top") { d = `M${cx} ${r.y} V34 H${cx + 110}`; tx = cx + 118; ty = 39; anchor = "start"; }
+  else { d = `M${cx} ${r.y + r.h} V444 H${cx + 110}`; tx = cx + 118; ty = 449; anchor = "start"; }
+  const small = edge === "top" || edge === "bottom";
+  return [
+    h("path", { class: "lead" + (free ? " free" : ""), d, style: `--i:${i}` }),
+    h("g", { class: "label" + (free ? " free" : ""), style: `--i:${i}` },
+      h("text", { x: tx, y: ty, "text-anchor": anchor, class: "name", ...(small && !free ? { style: "font-size:18px" } : {}) }, name),
+      sub ? h("text", { x: tx, y: ty + (small ? 20 : 24), "text-anchor": anchor, class: "sub" }, sub) : null),
+  ];
+}
+function target(kind, key, rect, extra, label) {
+  const selected = sel && sel.kind === kind && sel.key === key;
+  const pick = () => { sel = { kind, key }; render(); };
+  return h("g", { class: `target ${extra}${selected ? " is-sel" : ""}`, tabindex: 0, role: "button", "aria-label": label, "aria-pressed": selected ? "true" : "false",
+    onclick: pick, onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } } },
+    h("rect", { class: "hit", x: rect.x, y: rect.y, width: Math.max(rect.w, 4), height: Math.max(rect.h, 4), rx: 9 }));
+}
+function cornerAction(c) { const o = once(c, "tap"); return o ? (o.kind === "action" ? T().once[o.value] : T().command) : T().nothing; }
+function renderDiagram() {
+  const el = document.getElementById("diagram");
+  const kids = [h("defs", {}, h("pattern", { id: "hatch", width: 6, height: 6, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" },
+    h("line", { x1: 0, y1: 0, x2: 0, y2: 6, stroke: "var(--hatch)", "stroke-width": 3 })))];
+  kids.push(h("rect", { class: "pad-outline", x: PAD.x, y: PAD.y, width: PAD.w, height: PAD.h, rx: 22 }));
+  for (const pos of CORNERS) { const r = cornerRect(pos); kids.push(h("rect", { class: "dead", x: r.x, y: r.y, width: r.w, height: r.h, rx: 8 })); }
+  const leads = [], list = [];
+  let i = 0, finger = null;
+  for (const edge of EDGES) {
+    const zones = zonesOn(edge);
+    if (!zones.length) {
+      const r = freeRect(edge);
+      kids.push(target("edge", edge, r, "is-free", `${T().edgeName(edge)} : ${T().notUsed}`.replace(" : ", lang === "fr" ? " : " : ": ")));
+      leads.push(...leader(edge, r, i++, true, T().freeLabel(edge)));
+      list.push(h("li", {}, h("span", {}, T().edgeName(edge)), h("span", {}, T().freeList(edge))));
+      continue;
+    }
+    for (const [z, idx] of zones) {
+      const r = railRect(z);
+      kids.push(target("zone", idx, r, "", `${T().railName(edge)}, ${slideName(z)}`));
+      leads.push(...leader(edge, r, i++, false, slideName(z), gestureLine(z)));
+      list.push(h("li", {}, h("span", {}, T().edgeName(edge)), h("span", {}, `${slideName(z)} · ${gestureLine(z)}`)));
+      if (sel && sel.kind === "zone" && sel.key === idx) {
+        const vertical = edge === "left" || edge === "right";
+        const d = vertical ? Math.max(r.h - 50, 20) : Math.max(r.w - 50, 20);
+        finger = h("circle", { class: "finger " + (vertical ? "v" : "h"), cx: vertical ? r.x + r.w / 2 : r.x + 25, cy: vertical ? r.y + r.h - 25 : r.y + r.h / 2, r: 12, style: `--d:${d}` });
+      }
+    }
+  }
+  for (const pos of CORNERS) {
+    const c = (cfg.corner || []).find(c => c.position === pos);
+    kids.push(target("corner", pos, cornerRect(pos), "is-corner" + (c ? " is-set" : ""), T().cornerName(pos) + (c ? ", " + cornerAction(c) : "")));
+    if (c) list.push(h("li", {}, h("span", {}, T().cornerName(pos)), h("span", {}, `${T().gTap} · ${cornerAction(c).toLowerCase()}`)));
+  }
+  kids.push(...leads);
+  if (finger) kids.push(finger);
+  // On phones the labels become a list under the drawing: crop to the pad itself.
+  const narrow = matchMedia("(max-width: 640px)").matches;
+  const svg = h("svg", { viewBox: narrow ? "200 66 500 340" : "0 0 900 470", role: "img", "aria-label": T().diagram, class: intro ? "intro" : null }, kids);
+  el.replaceChildren(svg);
+  const ul = document.getElementById("list");
+  ul.setAttribute("aria-label", T().railsList);
+  ul.replaceChildren(...list);
+  intro = false;
+}
+
+/* ---- editor ---- */
+function field(label, control, hint) {
+  return h("div", { class: "field" }, h("label", {}, label), control, hint ? h("p", { class: "hint" }, hint) : null);
+}
+function range(id, label, value, min, max, step, unit, onInput) {
+  const fmt = v => unit === "%" ? pct(v) : String(v).replace(".", lang === "fr" ? "," : ".");
+  const out = h("output", { for: id }, fmt(value));
+  const input = h("input", { type: "range", id, min, max, step, value, oninput: e => { out.textContent = fmt(e.target.value); onInput(+e.target.value); } });
+  return h("div", { class: "field" }, h("label", { for: id }, label), h("div", { class: "range" }, input, out));
+}
+function edited() { scheduleCheck(); renderDiagram(); renderFoot(); }
+const availability = e => e && e.kind === "unavailable" ? T().notHere : "";
+function onceSelect(id, obj, key, emptyLabel, onChange) {
+  const cur = once(obj, key);
+  const select = h("select", { id, onchange: e => { setOnce(obj, key, e.target.value === "" ? null : e.target.value, cur && cur.kind === "cmd" ? cur.value : ""); onChange(); } },
+    h("option", { value: "", selected: !cur }, emptyLabel),
+    Object.entries(T().once).map(([v, l]) => h("option", { value: v, selected: cur && cur.kind === "action" && cur.value === v }, l + availability(state.actions.once[v]))),
+    h("option", { value: "cmd", selected: cur && cur.kind === "cmd" }, T().customCommand));
+  const cmd = cur && cur.kind === "cmd"
+    ? h("input", { type: "text", value: cur.value, "aria-label": T().cmdAria(key), placeholder: "notify-send hello", oninput: e => { obj["cmd_" + key] = e.target.value; edited(); } })
+    : null;
+  return [select, cmd];
+}
+function execText(e) {
+  if (e.kind === "key") return [T().presses + " ", h("b", {}, e.detail)];
+  if (e.kind === "cmd") return [T().runs + " ", h("b", {}, e.detail)];
+  return [T().unavailable + " ", h("b", {}, e.detail)];
+}
+function resolveLines(lines) {
+  return h("div", { class: "resolve", "aria-label": T().onMachine },
+    h("span", {}, T().onMachine),
+    lines.map(([label, e]) => e ? h("span", { class: e.kind === "unavailable" ? "bad" : null }, label + " — ", ...execText(e)) : null));
+}
+
+function zonePanel(idx) {
+  const z = cfg.zone[idx], p = plan && plan.zones[idx], t = T();
+  const vertical = z.edge === "left" || z.edge === "right";
+  const custom = !z.action, slider = (z.mode ?? "slider") === "slider";
+  const slide = h("select", { id: "slide", onchange: e => {
+      const v = e.target.value;
+      if (v === "cmd") { delete z.action; z.cmd_up = z.cmd_up ?? ""; z.cmd_down = z.cmd_down ?? ""; }
+      else { z.action = v; delete z.cmd_up; delete z.cmd_down; }
+      edited(); renderSide();
+    } },
+    Object.entries(t.actions).map(([v, l]) => h("option", { value: v, selected: z.action === v }, l + availability(state.actions.pair[v].up))),
+    h("option", { value: "cmd", selected: custom }, t.customCommand));
+  const cmds = custom ? h("div", { class: "field" },
+    field(vertical ? t.up : t.right, h("input", { type: "text", value: z.cmd_up ?? "", "aria-label": t.cmdAria(vertical ? t.up : t.right), oninput: e => { z.cmd_up = e.target.value; edited(); } })),
+    field(vertical ? t.down : t.left, h("input", { type: "text", value: z.cmd_down ?? "", "aria-label": t.cmdAria(vertical ? t.down : t.left), oninput: e => { z.cmd_down = e.target.value; edited(); } }))) : null;
+  const mode = h("div", { class: "seg", role: "group", "aria-label": t.mode },
+    ["slider", "swipe"].map(m => h("button", { type: "button", "aria-pressed": (z.mode ?? "slider") === m ? "true" : "false",
+      onclick: () => { if (m === "slider") delete z.mode; else { z.mode = m; delete z.acceleration; } edited(); renderSide(); } }, m === "slider" ? t.slider : t.swipe)));
+  const [tapSel, tapCmd] = onceSelect("tap", z, "tap", t.click, () => { edited(); renderSide(); });
+  const [holdSel, holdCmd] = onceSelect("hold", z, "hold", t.nothing, () => { edited(); renderSide(); });
+  const [swSel, swCmd] = onceSelect("swipe", z, "swipe_in", t.nothing, () => { edited(); renderSide(); });
+  const [from, to] = span(z);
+  const lines = p ? [[vertical ? t.slideUp : t.slideRight, p.up], [vertical ? t.slideDown : t.slideLeft, p.down], [t.gTap, p.tap], [t.gHold, p.hold], [t.gSwipe, p.swipe_in]] : [];
+  return h("div", { class: "panel" },
+    h("div", {}, h("div", { class: "crumb" }, t.editing), h("h2", {}, t.railName(z.edge))),
+    field(t.slide, slide), cmds,
+    h("div", { class: "field" }, h("span", { class: "lbl" }, t.mode), mode, h("p", { class: "hint" }, slider ? t.sliderHint : t.swipeHint)),
+    h("div", { class: "row" },
+      range("width", t.width, z.width_percent, 2, 30, 1, "%", v => { z.width_percent = v; edited(); }),
+      range("step", slider ? t.step : t.trigger, z.step_distance_percent, 1, 40, 1, "%", v => { z.step_distance_percent = v; edited(); })),
+    slider ? range("accel", t.accel, z.acceleration ?? 0, 0, 3, 0.5, "", v => { if (v) z.acceleration = v; else delete z.acceleration; edited(); }) : null,
+    h("div", { class: "row" },
+      field(t.from, h("input", { type: "number", min: 0, max: 100, value: from, oninput: e => { z.from_percent = +e.target.value; edited(); } })),
+      field(t.to, h("input", { type: "number", min: 0, max: 100, value: to, oninput: e => { z.to_percent = +e.target.value; edited(); } }))),
+    h("hr"),
+    h("div", { class: "gest" },
+      h("span", {}, t.tap), tapSel, tapCmd,
+      h("span", {}, t.hold), holdSel, holdCmd,
+      h("span", {}, t.swipeIn), swSel, swCmd),
+    lines.length ? resolveLines(lines) : null,
+    h("div", {}, h("button", { class: "btn btn--ghost btn--danger", type: "button", onclick: () => { cfg.zone.splice(idx, 1); sel = { kind: "edge", key: z.edge }; edited(); renderSide(); } }, t.remove)));
+}
+
+function freePanel(edge) {
+  const t = T();
+  const add = h("select", { id: "add", onchange: e => {
+      const v = e.target.value; if (!v) return;
+      const side = edge === "left" || edge === "right";
+      const z = { edge, width_percent: side ? 8 : 6, step_distance_percent: side ? 4 : 12 };
+      if (v === "cmd") { z.cmd_up = ""; z.cmd_down = ""; } else z.action = v;
+      cfg.zone.push(z); sel = { kind: "zone", key: cfg.zone.length - 1 }; edited(); renderSide();
+    } },
+    h("option", { value: "" }, t.chooseAction),
+    Object.entries(t.actions).map(([v, l]) => h("option", { value: v }, l + availability(state.actions.pair[v].up))),
+    h("option", { value: "cmd" }, t.customCommand));
+  return h("div", { class: "panel" },
+    h("div", {}, h("div", { class: "crumb" }, t.freeEdge), h("h2", {}, t.edgeName(edge))),
+    edge === "bottom" ? h("p", { class: "note" }, t.clickpadNote) : null,
+    field(t.addRail, add, edge === "top" || edge === "bottom" ? t.addHintH : t.addHintV));
+}
+
+function cornerPanel(pos) {
+  const t = T();
+  if (!cfg.corner) cfg.corner = [];
+  const c = cfg.corner.find(c => c.position === pos);
+  const holder = c || { position: pos };
+  const [s, cmd] = onceSelect("corner", holder, "tap", t.nothingCorner, () => {
+    const has = holder.tap || holder.cmd_tap != null;
+    const i = cfg.corner.findIndex(c => c.position === pos);
+    if (has && i < 0) cfg.corner.push(holder);
+    if (!has && i >= 0) cfg.corner.splice(i, 1);
+    edited(); renderSide();
+  });
+  const i = cfg.corner.findIndex(c => c.position === pos);
+  const e = plan && i >= 0 ? plan.corners[i] : null;
+  return h("div", { class: "panel" },
+    h("div", {}, h("div", { class: "crumb" }, t.cornerCrumb), h("h2", {}, t.cornerName(pos))),
+    field(t.tap, h("div", { class: "field" }, s, cmd), t.cornerHint(cfg.dead_corner_percent)),
+    cfg.dead_corner_percent < 3 ? h("p", { class: "note err" }, t.cornerTooSmall) : null,
+    e ? resolveLines([[t.gTap, e]]) : null);
+}
+
+function renderSide() {
+  const side = document.getElementById("side");
+  let body;
+  if (!sel) sel = cfg.zone.length ? { kind: "zone", key: 0 } : { kind: "edge", key: "left" };
+  if (sel.kind === "zone" && cfg.zone[sel.key]) body = zonePanel(sel.key);
+  else if (sel.kind === "corner") body = cornerPanel(sel.key);
+  else body = freePanel(sel.kind === "edge" ? sel.key : "left");
+  const err = checkError ? h("p", { class: "note err", role: "alert" }, checkError) : null;
+  side.replaceChildren(...[body, err, foot()].filter(Boolean));
+  renderFoot();
+}
+function foot() {
+  return h("div", { class: "foot", id: "foot" }, h("p", { id: "count" }),
+    h("button", { class: "btn", type: "button", id: "reset", onclick: () => { cfg = clone(saved); checkError = null; plan = state.plan; render(); } }, T().reset),
+    h("button", { class: "btn btn--primary", type: "button", id: "apply", onclick: apply }, T().apply));
+}
+function renderFoot() {
+  const n = changes(), count = document.getElementById("count");
+  if (!count) return;
+  count.textContent = busy ? T().applying : n ? T().changes(n) : T().noChanges;
+  document.getElementById("apply").disabled = busy || !n || !!checkError;
+  document.getElementById("reset").disabled = busy || !n;
+}
+
+function renderDetect() {
+  document.getElementById("detect").replaceChildren(
+    range("threshold", T().startAfter, cfg.threshold_percent, 0.5, 15, 0.5, "%", v => { cfg.threshold_percent = v; edited(); }),
+    range("dead", T().deadCorners, cfg.dead_corner_percent, 0, 30, 1, "%", v => { cfg.dead_corner_percent = v; edited(); }));
+}
+
+function renderChrome() {
+  const t = T();
+  document.documentElement.lang = lang;
+  const [a, b] = t.title;
+  document.getElementById("title").replaceChildren(a, h("em", {}, b));
+  document.getElementById("legend").replaceChildren(h("span", {}, t.legendRail), h("span", { class: "off" }, t.legendFree), h("span", { class: "dead" }, t.legendDead));
+  document.getElementById("theme").setAttribute("aria-label", t.themeLabel);
+  const group = document.getElementById("lang");
+  group.setAttribute("aria-label", t.langLabel);
+  group.querySelectorAll("button").forEach(btn => btn.setAttribute("aria-pressed", btn.dataset.lang === lang ? "true" : "false"));
+}
+
+function renderStatus() {
+  const s = state, t = T(), items = [];
+  if (!s) return;
+  items.push(h("span", {}, h("span", { class: "dot" + (s.daemon.running ? "" : " warn") }),
+    h("b", {}, s.daemon.running ? t.running : t.notRunning), s.daemon.running ? t.reloadsOnApply : t.startIt));
+  items.push(h("span", {}, s.touchpad ? s.touchpad.name : t.noPad));
+  items.push(h("span", {}, s.env.hyprland ? t.hyprland(s.env.boundKeys) : t.desktopKeys));
+  items.push(h("span", { class: "path", title: s.path }, s.path.replace(/^\/home\/[^/]+/, "~")));
+  document.getElementById("status").replaceChildren(...items);
+}
+
+function render() { renderChrome(); renderStatus(); if (cfg) { renderDiagram(); renderDetect(); renderSide(); } }
+
+let checkTimer = null;
+function scheduleCheck() {
+  clearTimeout(checkTimer);
+  checkTimer = setTimeout(async () => {
+    try {
+      const r = await api("/api/check", cfg);
+      checkError = r.ok ? null : r.error;
+      if (r.ok) plan = r.plan;
+      const keep = document.activeElement && document.activeElement.id;
+      renderSide();
+      if (keep) { const el = document.getElementById(keep); if (el) el.focus(); }
+    } catch (e) { toast(e.message, true); }
+  }, 250);
+}
+
+async function apply() {
+  busy = true; renderFoot();
+  try {
+    const r = await api("/api/apply", cfg);
+    if (!r.ok) { checkError = r.error; toast(T().notSaved + r.error, true); }
+    else { load(r.state); toast(r.reloaded ? T().saved : T().savedIdle); }
+  } catch (e) { toast(e.message, true); }
+  busy = false; renderSide();
+}
+
+function load(s) {
+  state = s;
+  if (!s.config) {
+    renderChrome(); renderStatus();
+    document.getElementById("app").replaceChildren(h("section", { class: "gone" },
+      h("h1", {}, T().configError), h("p", {}, s.configError), h("p", { class: "hint" }, T().fixIt)));
+    return;
+  }
+  saved = clone(s.config); saved.corner = saved.corner || [];
+  cfg = clone(saved); plan = s.plan; checkError = null;
+  if (sel && sel.kind === "zone" && !cfg.zone[sel.key]) sel = null;
+  render();
+}
+
+document.getElementById("lang").addEventListener("click", e => {
+  const l = e.target.closest("button")?.dataset.lang;
+  if (!l || l === lang) return;
+  lang = l;
+  try { localStorage.setItem("touchrail-lang", l); } catch (err) {}
+  render();
+});
+matchMedia("(max-width: 640px)").addEventListener("change", () => { if (cfg) renderDiagram(); });
+document.getElementById("theme").addEventListener("click", () => {
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  const cur = document.documentElement.dataset.theme || (dark ? "dark" : "light");
+  const next = cur === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem("touchrail-theme", next); } catch (e) {}
+});
+
+renderChrome();
+api("/api/state").then(load).catch(e => {
+  document.getElementById("app").replaceChildren(h("section", { class: "gone" }, h("h1", {}, T().unreachable), h("p", {}, e.message)));
+});
+setInterval(() => api("/api/ping", {}).catch(() => {
+  if (!document.querySelector(".gone")) toast(T().stoppedToast, true);
+}), 2000);
+</script>
+</body>
+</html>

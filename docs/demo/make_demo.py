@@ -47,6 +47,7 @@ SCENES = [
     ("slider", 7.5),
     ("pointer", 4.5),
     ("gestures", 9.0),
+    ("config", 7.0),
     ("frames", 6.5),
     ("end", 3.2),
 ]
@@ -56,7 +57,9 @@ for _name, _d in SCENES:
     STARTS[_name] = (_t, _t + _d)
     _t += _d
 TOTAL = _t
-GIF_SCENES = ("slider", "pointer", "gestures")
+GIF_SCENES = ("slider", "pointer", "gestures", "config")
+# Real captures of `touchrail config`, taken with a demo config (see docs/demo/README.md).
+SHOTS = ("config-en.png", "config-fr.png")
 
 
 def ease(t):
@@ -561,6 +564,36 @@ FRAME_VIRTUAL = [
 ]
 
 
+def scene_config(p, d):
+    a = fade(p, d)
+    out = [caption("Configure it in a page",
+                   "touchrail config · a local page, in English or French", a)]
+    w = 860
+    h = w * 900 / 1440
+    x, y = (W - w) / 2, 112
+    zoom = 1 + 0.035 * ease(p)
+    cx, cy = x + w / 2, y + h / 2
+    fr = clamp01((p - 0.48) / 0.12)
+    clip = (f'<clipPath id="shot"><rect x="{x}" y="{y}" width="{w}" height="{h:.1f}" rx="14"/>'
+            '</clipPath>')
+    img = lambda href, op: (
+        f'<image href="{href}" x="{x}" y="{y}" width="{w}" height="{h:.1f}" '
+        f'preserveAspectRatio="xMidYMid slice" opacity="{op:.3f}"/>')
+    out.append(f'<defs>{clip}</defs>')
+    out.append(rect(x - 1, y - 1, w + 2, h + 2, 15, "none", CARD_EDGE, 2, a))
+    out.append(
+        f'<g clip-path="url(#shot)" opacity="{a:.3f}">'
+        f'<g transform="translate({cx} {cy}) scale({zoom:.4f}) translate({-cx} {-cy})">'
+        + img(SHOTS[0], 1) + img(SHOTS[1], fr) + "</g></g>")
+    for i, (label, on) in enumerate((("EN", fr < 0.5), ("FR", fr >= 0.5))):
+        bx = x + w - 96 + i * 44
+        out.append(rect(bx, y + h + 14, 38, 26, 13, RAIL if on else "#1c2230", CARD_EDGE, 1.2, a))
+        out.append(text(bx + 19, y + h + 32, label, 13, BG if on else MUTED, 700, "middle", MONO, a))
+    out.append(text(x, y + h + 32, "see your rails · pick an action · apply: the daemon reloads",
+                    14, MUTED, 400, family=MONO, op=a))
+    return "".join(out)
+
+
 def scene_frames(p, d):
     a = fade(p, d)
     out = [caption("Clicks stay exact",
@@ -627,6 +660,7 @@ RENDER = {
     "slider": scene_slider,
     "pointer": scene_pointer,
     "gestures": scene_gestures,
+    "config": scene_config,
     "frames": scene_frames,
     "end": scene_end,
 }
@@ -654,6 +688,9 @@ def main():
     only = sys.argv[1:]  # optional: times in seconds to render as PNG previews
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
+        # The frames refer to the captures by name, next to them.
+        for shot in SHOTS:
+            shutil.copy(Path(__file__).with_name(shot), tmp / shot)
 
         def render(i, t, out):
             svg = tmp / f"f{i:05d}.svg"

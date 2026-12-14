@@ -7,8 +7,10 @@ mod doctor;
 mod exec;
 mod gesture;
 mod mirror;
+mod ui;
 
 use std::fs::File;
+use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -20,6 +22,7 @@ Usage: touchrail [COMMAND] [--config PATH] [--debug]
 
 Commands:
   run           run the daemon (default)
+  config        edit the config in a local web page
   doctor        check permissions, touchpad, config and service
   devices       list the touchpads the kernel sees
   check-config  validate the config file and exit
@@ -37,6 +40,7 @@ Reload the config of a running daemon with SIGHUP
 #[derive(Clone, Copy, PartialEq)]
 enum Cmd {
     Run,
+    Config,
     Doctor,
     Devices,
     CheckConfig,
@@ -59,6 +63,7 @@ fn parse_args() -> Result<Option<Args>, String> {
     while let Some(arg) = it.next() {
         match (arg.to_str(), first) {
             (Some("run"), true) => args.cmd = Cmd::Run,
+            (Some("config"), true) => args.cmd = Cmd::Config,
             (Some("doctor"), true) => args.cmd = Cmd::Doctor,
             (Some("devices"), true) => args.cmd = Cmd::Devices,
             (Some("check-config"), true) => args.cmd = Cmd::CheckConfig,
@@ -103,27 +108,36 @@ fn dispatch(args: &Args) -> Result<(), String> {
     match args.cmd {
         Cmd::Devices => doctor::devices(),
         Cmd::CheckConfig => doctor::check_config(&path),
+        Cmd::Config => ui::run(&path),
         Cmd::Doctor => {
             let running = matches!(lock(), Ok(None));
             doctor::doctor(&path, running)
         }
         Cmd::Run => {
             let cfg = config::load_or_create(&path)?;
-            let _lock = lock()?.ok_or(
+            let mut lock = lock()?.ok_or(
                 "touchrail is already running (if it is the service: systemctl --user stop touchrail)",
             )?;
+            // The pid lets `touchrail config` reload exactly this daemon.
+            let _ = lock
+                .set_len(0)
+                .and_then(|()| write!(lock, "{}", std::process::id()));
             daemon::run(&path, cfg, args.debug)
         }
     }
 }
 
-/// One touchrail per user: two would fight over the grab. `None` if another holds it.
-fn lock() -> Result<Option<File>, String> {
-    // Only the private runtime dir: a shared /tmp would let others plant a symlink here.
+/// Only the private runtime dir: a shared /tmp would let others plant a symlink here.
+pub fn lock_path() -> Result<PathBuf, String> {
     let dir = std::env::var_os("XDG_RUNTIME_DIR")
         .filter(|d| !d.is_empty())
         .ok_or("XDG_RUNTIME_DIR is not set (run touchrail inside your login session)")?;
-    let path = PathBuf::from(dir).join("touchrail.lock");
+    Ok(PathBuf::from(dir).join("touchrail.lock"))
+}
+
+/// One touchrail per user: two would fight over the grab. `None` if another holds it.
+fn lock() -> Result<Option<File>, String> {
+    let path = lock_path()?;
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
