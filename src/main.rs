@@ -17,6 +17,7 @@ use nix::sys::signal::{SigSet, Signal};
 use nix::sys::signalfd::{SfdFlags, SignalFd};
 use std::fs::File;
 use std::os::fd::AsFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -82,11 +83,19 @@ fn main() -> ExitCode {
 
 /// One edgepad per user: two would fight over the grab.
 fn lock() -> Result<File, String> {
+    // Only the private runtime dir: a shared /tmp would let others plant a symlink here.
     let dir = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    let path = dir.join("edgepad.lock");
-    let file = File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        .filter(|d| !d.is_empty())
+        .ok_or("XDG_RUNTIME_DIR is not set (run edgepad inside your login session)")?;
+    let path = PathBuf::from(dir).join("edgepad.lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(nix::libc::O_NOFOLLOW)
+        .open(&path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
     file.try_lock().map_err(|_| {
         "edgepad is already running (if it is the service: systemctl --user stop edgepad)"
             .to_string()
