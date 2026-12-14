@@ -8,20 +8,30 @@ use crate::config::Zone;
 use nix::sys::signal::{SigSet, SigmaskHow, sigprocmask};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+struct Running {
+    child: Child,
+    cmd: String,
+    since: Instant,
+}
 
 pub const STEPS_VAR: &str = "TOUCHRAIL_STEPS";
+/// A zone command still running after this is killed, so a hung command cannot block its
+/// zone forever.
+const TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 struct Queue {
     /// Steps waiting to run: positive for cmd_up, negative for cmd_down.
     pending: i32,
-    running: Option<(Child, String)>,
+    running: Option<Running>,
 }
 
 #[derive(Default)]
 pub struct Actions {
     zones: Vec<Queue>,
-    others: Vec<(Child, String)>,
+    others: Vec<Running>,
 }
 
 /// Steps to run now (signed) and steps left in the queue.
@@ -33,7 +43,7 @@ fn take(pending: i32, coalesce: bool) -> (i32, i32) {
     }
 }
 
-fn spawn(cmd: &str, steps: i32) -> Option<(Child, String)> {
+fn spawn(cmd: &str, steps: i32) -> Option<Running> {
     let mut command = Command::new("sh");
     command
         .arg("-c")
@@ -51,7 +61,11 @@ fn spawn(cmd: &str, steps: i32) -> Option<(Child, String)> {
     }
     let child = command.spawn();
     match child {
-        Ok(child) => Some((child, cmd.to_string())),
+        Ok(child) => Some(Running {
+            child,
+            cmd: cmd.to_string(),
+            since: Instant::now(),
+        }),
         Err(e) => {
             eprintln!("touchrail: cannot run `{cmd}`: {e}");
             None
@@ -59,10 +73,16 @@ fn spawn(cmd: &str, steps: i32) -> Option<(Child, String)> {
     }
 }
 
-/// Whether the command has finished, logging failures.
-fn done((child, cmd): &mut (Child, String)) -> bool {
+/// Whether the command has finished (or was killed for running too long), logging failures.
+fn done(Running { child, cmd, since }: &mut Running) -> bool {
     match child.try_wait() {
-        Ok(None) => false,
+        Ok(None) if since.elapsed() < TIMEOUT => false,
+        Ok(None) => {
+            eprintln!("touchrail: `{cmd}` still running after {TIMEOUT:?}, killing it");
+            let _ = child.kill();
+            let _ = child.wait();
+            true
+        }
         Ok(Some(status)) => {
             if !status.success() {
                 eprintln!("touchrail: `{cmd}` failed ({status})");
@@ -90,11 +110,12 @@ impl Actions {
         self.others.extend(spawn(cmd, 1));
     }
 
-    /// Drop queued steps, for a config whose zones may no longer match.
+    /// Drop queued steps, for a config whose zones may no longer match. Commands still
+    /// running are kept aside so they are reaped when they end.
     pub fn clear(&mut self) {
-        for q in &mut self.zones {
-            q.pending = 0;
-        }
+        let zones = std::mem::take(&mut self.zones);
+        self.others
+            .extend(zones.into_iter().filter_map(|q| q.running));
     }
 
     /// Reap finished commands and start queued steps on idle zones.
@@ -130,10 +151,25 @@ mod tests {
         let mut mask = SigSet::empty();
         mask.add(nix::sys::signal::Signal::SIGTERM);
         mask.thread_block().unwrap();
-        let (child, _) = spawn("grep -q '^SigBlk:\\s*0*$' /proc/self/status", 1).unwrap();
-        let status = child.wait_with_output().unwrap().status;
+        let running = spawn("grep -q '^SigBlk:\\s*0*$' /proc/self/status", 1).unwrap();
+        let status = running.child.wait_with_output().unwrap().status;
         mask.thread_unblock().unwrap();
         assert!(status.success(), "the command inherited blocked signals");
+    }
+
+    #[test]
+    fn clear_keeps_running_commands_for_reaping() {
+        let zones = Config::parse(crate::config::DEFAULT_CONFIG).unwrap().zones;
+        let mut a = Actions::default();
+        a.zones.push(Queue {
+            pending: 3,
+            running: spawn("true", 1),
+        });
+        a.clear();
+        assert!(a.zones.is_empty());
+        assert_eq!(a.others.len(), 1);
+        run_until_idle(&mut a, &zones);
+        assert!(a.others.is_empty(), "reaped after the reload");
     }
 
     #[test]
@@ -151,7 +187,8 @@ mod tests {
             let idle = a
                 .zones
                 .iter()
-                .all(|q| q.running.is_none() && q.pending == 0);
+                .all(|q| q.running.is_none() && q.pending == 0)
+                && a.others.is_empty();
             if idle || start.elapsed() > Duration::from_secs(5) {
                 return;
             }
