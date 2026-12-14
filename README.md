@@ -42,10 +42,15 @@ the gesture state machine and the evdev frames of a click.
 
 ## Install
 
-### Arch Linux (AUR)
+### Arch Linux
+
+The `touchrail-git` package is not on the AUR yet (AUR registration is temporarily
+closed). Build the same package from this repository with `makepkg`:
 
 ```sh
-paru -S touchrail-git     # or yay -S touchrail-git
+git clone https://github.com/Haiko333/touchrail
+cd touchrail/pkg/aur
+makepkg -si
 systemctl --user enable --now touchrail
 ```
 
