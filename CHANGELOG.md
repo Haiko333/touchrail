@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Releases are built and published by CI when a tag is pushed, with static (musl)
+  binaries for `x86_64` and `aarch64` that run on any distribution, packed with the
+  udev rule, the systemd user service and the uinput autoload file.
+
 ## [0.4.0] - 2026-12-14
 
 ### Added

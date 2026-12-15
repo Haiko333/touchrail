@@ -58,6 +58,27 @@ The package installs the binary, the systemd user service, the udev rule that gi
 you access to the touchpad (see [Permissions](#permissions)) and loads the `uinput`
 module. Nothing else to do.
 
+### Any distribution: prebuilt binary
+
+Ubuntu, Debian, Fedora, openSUSE and the others: each
+[release](https://github.com/Haiko333/touchrail/releases/latest) has an archive for
+`x86_64` and `aarch64` with a static binary, which runs whatever your distribution's
+version, and the files it needs. Download the one for your machine (`uname -m`), then:
+
+```sh
+tar xzf touchrail-*-linux.tar.gz && cd touchrail-*-linux
+sudo install -Dm755 touchrail /usr/local/bin/touchrail
+sudo install -Dm644 71-touchrail.rules /etc/udev/rules.d/71-touchrail.rules
+sudo install -Dm644 touchrail-modules-load.conf /etc/modules-load.d/touchrail.conf
+sudo modprobe uinput
+sudo udevadm control --reload
+sudo udevadm trigger --subsystem-match=input --subsystem-match=misc --action=change
+sed 's|/usr/bin/|/usr/local/bin/|' touchrail.service \
+  | install -Dm644 /dev/stdin ~/.config/systemd/user/touchrail.service
+systemctl --user daemon-reload
+systemctl --user enable --now touchrail
+```
+
 ### Cargo
 
 ```sh
@@ -418,9 +439,10 @@ Start with `touchrail doctor`; it names what is missing.
   never sees the touch a rail holds back. A palm that lands on a rail and travels
   along it can still trigger a step. Palm reports from the firmware, the threshold and
   the dead corners keep this rare.
-- **A long press on a rail does nothing.** A touch that rests on a rail for more than
-  180 ms and lifts without moving is held back like a slide that never started. It
-  does not reach the desktop as a click. Shorter taps click (or run `cmd_tap`).
+- **A long press on a rail is not a click.** A touch that rests on a rail for more than
+  180 ms and lifts without moving is held back like a slide that never started. At
+  0.6 s it runs the rail's `hold` action, if the rail has one; otherwise it does
+  nothing. Shorter taps click (or run `tap`).
 - **One touchpad** is handled at a time.
 - **Built-in USB touchpads** (rare) are tagged as external on the copy, so libinput
   will not pair disable-while-typing with them.
