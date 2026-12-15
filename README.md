@@ -378,8 +378,14 @@ Press Ctrl+C when done, then `systemctl --user start touchrail`.
 | `touchrail doctor` | Check the config, permissions, uinput, the touchpad, the service, and what each action does on this machine. |
 | `touchrail devices` | List the touchpads the kernel sees, with access and type. |
 | `touchrail check-config` | Validate the config and exit. |
+| `touchrail record` | Write what the touchpad sends to stdout, until Ctrl+C. Stop the service first. |
+| `touchrail replay FILE` | Show what a recording does with the config, step by step, without a touchpad. |
 
 All of them take `--config PATH`.
+
+`touchrail record > touch.rec` is the best thing to attach to a bug report: it lets
+anyone replay exactly what your touchpad did. It contains only touch positions and
+button states, no keyboard input.
 
 ## How it works
 

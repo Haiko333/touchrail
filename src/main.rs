@@ -4,21 +4,24 @@ mod config;
 mod daemon;
 mod device;
 mod doctor;
+mod engine;
 mod exec;
 mod gesture;
 mod mirror;
+mod record;
 mod ui;
 
 use std::fs::File;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const HELP: &str = "\
 touchrail - turn touchpad edges into sliders for volume, brightness or any command
 
 Usage: touchrail [COMMAND] [--config PATH] [--debug]
+       touchrail replay FILE [--config PATH]
 
 Commands:
   run           run the daemon (default)
@@ -26,6 +29,9 @@ Commands:
   doctor        check permissions, touchpad, config and service
   devices       list the touchpads the kernel sees
   check-config  validate the config file and exit
+  record        write what the touchpad sends to stdout, for a bug report or a test
+                (touchrail record > touch.rec, then Ctrl+C)
+  replay FILE   show what a recording does with the config, without a touchpad
 
 Options:
   --config PATH  config file (default: ~/.config/touchrail/config.toml,
@@ -44,12 +50,16 @@ enum Cmd {
     Doctor,
     Devices,
     CheckConfig,
+    Record,
+    Replay,
 }
 
 struct Args {
     cmd: Cmd,
     debug: bool,
     config: Option<PathBuf>,
+    /// The recording for `replay`.
+    file: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Option<Args>, String> {
@@ -57,6 +67,7 @@ fn parse_args() -> Result<Option<Args>, String> {
         cmd: Cmd::Run,
         debug: false,
         config: None,
+        file: None,
     };
     let mut it = std::env::args_os().skip(1);
     let mut first = true;
@@ -67,6 +78,11 @@ fn parse_args() -> Result<Option<Args>, String> {
             (Some("doctor"), true) => args.cmd = Cmd::Doctor,
             (Some("devices"), true) => args.cmd = Cmd::Devices,
             (Some("check-config"), true) => args.cmd = Cmd::CheckConfig,
+            (Some("record"), true) => args.cmd = Cmd::Record,
+            (Some("replay"), true) => {
+                args.cmd = Cmd::Replay;
+                args.file = Some(it.next().ok_or("replay needs a recording file")?.into());
+            }
             (Some("--debug"), _) => args.debug = true,
             (Some("--config"), _) => {
                 args.config = Some(it.next().ok_or("--config needs a path")?.into());
@@ -109,6 +125,20 @@ fn dispatch(args: &Args) -> Result<(), String> {
         Cmd::Devices => doctor::devices(),
         Cmd::CheckConfig => doctor::check_config(&path),
         Cmd::Config => ui::run(&path),
+        Cmd::Record => {
+            // The config only names the touchpad; a missing file means the default one.
+            let device = config::load(&path).ok().and_then(|c| c.device);
+            // Held while recording, so the daemon cannot start and grab the pad meanwhile.
+            let _lock = lock()?.ok_or(
+                "touchrail holds the touchpad: stop it first (systemctl --user stop touchrail)",
+            )?;
+            record::record(device.as_deref())
+        }
+        Cmd::Replay => {
+            let cfg = config::load(&path)?;
+            let plan = exec::Plan::new(&cfg, &exec::Env::default());
+            record::replay_file(args.file.as_deref().unwrap_or(Path::new("")), &cfg, &plan)
+        }
         Cmd::Doctor => {
             let running = matches!(lock(), Ok(None));
             doctor::doctor(&path, running)

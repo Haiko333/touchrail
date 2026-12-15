@@ -3,10 +3,10 @@
 use crate::action::Actions;
 use crate::config::{self, Config, Edge};
 use crate::device::{self, Pad};
+use crate::engine::{Engine, Reaction};
 use crate::exec::{self, Exec, Plan};
-use crate::gesture::{self, Effect, Gesture, Output, Phase, Target};
-use crate::mirror::{Fed, Mirror};
-use evdev::KeyCode;
+use crate::gesture::{self, Effect, Phase, Target};
+use crate::mirror::Fed;
 use evdev::uinput::VirtualDevice;
 use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
@@ -166,8 +166,7 @@ pub fn run(path: &Path, cfg: Config, debug: bool) -> Result<(), String> {
 struct Session {
     pad: Pad,
     virt: VirtualDevice,
-    mirror: Mirror,
-    gesture: Gesture,
+    engine: Engine,
     start: SystemTime,
     debug: bool,
 }
@@ -193,8 +192,7 @@ fn serve(
         syspath.as_deref().unwrap_or("?")
     );
     let mut s = Session {
-        mirror: Mirror::new(pad.slots, pad.key_codes()),
-        gesture: Gesture::new(&setup.cfg),
+        engine: Engine::new(&setup.cfg, pad.slots, pad.key_codes(), pad.x, pad.y),
         pad,
         virt,
         start: SystemTime::now(),
@@ -207,7 +205,7 @@ fn serve(
     loop {
         actions.pump(&setup.plan);
         // A still finger sends no events: wake up for the gesture's next timeout.
-        let timeout = match s.gesture.deadline() {
+        let timeout = match s.engine.gesture.deadline() {
             Some(at) => {
                 let left = at.saturating_sub(s.now());
                 PollTimeout::try_from(Duration::from_millis(left)).unwrap_or(PollTimeout::MAX)
@@ -240,10 +238,7 @@ fn serve(
                         return Ok(Exit::Reconnect);
                     }
                     Reload::Done => {
-                        // Zone indexes may have changed: no gesture survives a reload.
-                        s.gesture = Gesture::new(&setup.cfg);
-                        s.gesture.pass_through();
-                        let evs = s.mirror.frame(None, None);
+                        let evs = s.engine.reconfigure(&setup.cfg);
                         s.emit(&evs).map_err(|e| s.fail(&name, e))?;
                     }
                 }
@@ -251,9 +246,9 @@ fn serve(
         }
         if !pad_ready {
             let now = s.now();
-            if s.gesture.deadline().is_some_and(|at| now >= at) {
-                let out = s.gesture.tick(now);
-                if let Err(Some(e)) = s.apply(setup, actions, out, now) {
+            if s.engine.gesture.deadline().is_some_and(|at| now >= at) {
+                let r = s.engine.tick(now);
+                if let Err(Some(e)) = s.apply(setup, actions, r, now) {
                     return Err(s.fail(&name, e));
                 }
             }
@@ -272,7 +267,7 @@ fn serve(
             }
         };
         for ev in events {
-            let step = match s.mirror.feed(ev) {
+            let step = match s.engine.feed(ev) {
                 Fed::Partial => Ok(()),
                 Fed::Frame => s.frame(setup, actions, ev.timestamp()),
                 // The rest of this batch is older than the state just read: drop it.
@@ -307,10 +302,8 @@ impl Session {
 
     /// Take the pad's state from the kernel and give every finger on it to the desktop.
     fn resync(&mut self) -> Step {
-        let (state, cur) = self.pad.read_state()?;
-        self.mirror.resync(state, cur);
-        self.gesture.pass_through();
-        let evs = self.mirror.frame(None, None);
+        let state = self.pad.read_state()?;
+        let evs = self.engine.pass_through(Some(state));
         Ok(self.emit(&evs)?)
     }
 
@@ -323,103 +316,113 @@ impl Session {
     }
 
     fn frame(&mut self, setup: &Setup, actions: &mut Actions, at: SystemTime) -> Step {
-        let real = self.mirror.real();
-        let touches = gesture::touches(real, self.pad.x, self.pad.y);
-        let button = [KeyCode::BTN_LEFT, KeyCode::BTN_RIGHT, KeyCode::BTN_MIDDLE]
-            .iter()
-            .any(|k| real.keys.get(&k.0) == Some(&1));
         // Event time, not processing time: frames read in one batch keep their spacing.
         let now = at
             .duration_since(self.start)
             .unwrap_or_default()
             .as_millis() as u64;
-        let before = self.gesture.phase();
-        let out = self.gesture.frame(&touches, button, now);
-        self.apply(setup, actions, out, now)?;
-        if self.debug && (!touches.is_empty() || before != self.gesture.phase()) {
-            self.print_frame(&setup.cfg, now, &touches);
+        let before = self.engine.gesture.phase();
+        let r = self.engine.frame(now);
+        self.apply(setup, actions, r, now)?;
+        if self.debug {
+            let touches = self.engine.touches();
+            if !touches.is_empty() || before != self.engine.gesture.phase() {
+                eprintln!("{}", frame_line(&self.engine, &setup.cfg, now, &touches));
+            }
         }
         Ok(())
     }
 
     /// Run a gesture's effects, then bring the virtual pad up to date.
-    fn apply(&mut self, setup: &Setup, actions: &mut Actions, out: Output, now: u64) -> Step {
+    fn apply(&mut self, setup: &Setup, actions: &mut Actions, r: Reaction, now: u64) -> Step {
         let plan = &setup.plan;
-        for effect in out.effects {
-            let once = match effect {
-                Effect::Step { zone, up } => {
-                    if self.debug {
-                        let dir = if up { "up" } else { "down" };
-                        let edge = edge_name(setup.cfg.zones[zone].edge);
-                        eprintln!("[{now:>7}ms] step {dir} on {edge}");
+        for effect in r.effects {
+            if self.debug {
+                eprintln!("[{now:>7}ms] {}", effect_line(&setup.cfg, plan, effect));
+            }
+            match effect {
+                Effect::Step { zone, up } => actions.step(zone, up),
+                other => {
+                    if let Some(exec) = once_exec(plan, other) {
+                        actions.run(exec);
                     }
-                    actions.step(zone, up);
-                    continue;
                 }
-                Effect::Tap { slot } => {
-                    let evs = self.mirror.frame(None, Some(slot));
-                    self.emit(&evs)?;
-                    continue;
-                }
-                Effect::ZoneTap { zone } => ("tap", plan.zones[zone].tap.as_ref()),
-                Effect::Hold { zone } => ("hold", plan.zones[zone].hold.as_ref()),
-                Effect::SwipeIn { zone } => ("swipe in", plan.zones[zone].swipe_in.as_ref()),
-                Effect::CornerTap { corner } => (
-                    "corner tap",
-                    plan.corners.get(corner).and_then(|c| c.tap.as_ref()),
-                ),
-                Effect::CornerHold { corner } => (
-                    "corner hold",
-                    plan.corners.get(corner).and_then(|c| c.hold.as_ref()),
-                ),
-            };
-            if let (what, Some(exec)) = once {
-                if self.debug {
-                    eprintln!("[{now:>7}ms] {what}: {}", exec.describe());
-                }
-                actions.run(exec);
             }
         }
-        let evs = self.mirror.frame(out.hidden, None);
-        self.emit(&evs)?;
+        for evs in &r.frames {
+            self.emit(evs)?;
+        }
         actions.pump(plan);
         Ok(())
     }
 
-    fn print_frame(&self, cfg: &Config, now: u64, touches: &[gesture::Touch]) {
-        let mut line = format!("[{now:>7}ms]");
-        for t in touches {
-            let zone = self
-                .gesture
-                .zone_at(t.x, t.y)
-                .map_or("-", |i| edge_name(cfg.zones[i].edge));
-            let palm = if t.palm { " palm" } else { "" };
-            line += &format!(
-                " slot{} x={:5.1}% y={:5.1}% zone={zone}{palm} |",
-                t.slot, t.x, t.y
-            );
-        }
-        line += match self.gesture.phase() {
-            Phase::Idle => " idle",
-            Phase::Pending {
-                target: Target::Corner(_),
-                ..
-            } => " corner (hidden)",
-            Phase::Pending { .. } => " pending (hidden)",
-            Phase::Active { .. } => " active (hidden)",
-            Phase::Spent { .. } => " done (hidden)",
-            Phase::Passthrough => " passthrough",
-        };
-        eprintln!("{line}");
-    }
-
     /// Lift every virtual finger before the virtual device goes away.
     fn shutdown(&mut self) {
-        let evs = self.mirror.release();
+        let evs = self.engine.mirror.release();
         // Best effort: the virtual pad may be what failed, and it goes away right after.
         let _ = self.emit(&evs);
         let _ = self.pad.dev.ungrab();
     }
+}
+
+/// One `--debug` line: each finger, its zone and the gesture's phase.
+pub fn frame_line(engine: &Engine, cfg: &Config, now: u64, touches: &[gesture::Touch]) -> String {
+    let mut line = format!("[{now:>7}ms]");
+    for t in touches {
+        let zone = engine
+            .gesture
+            .zone_at(t.x, t.y)
+            .map_or("-", |i| edge_name(cfg.zones[i].edge));
+        let palm = if t.palm { " palm" } else { "" };
+        line += &format!(
+            " slot{} x={:5.1}% y={:5.1}% zone={zone}{palm} |",
+            t.slot, t.x, t.y
+        );
+    }
+    line += match engine.gesture.phase() {
+        Phase::Idle => " idle",
+        Phase::Pending {
+            target: Target::Corner(_),
+            ..
+        } => " corner (hidden)",
+        Phase::Pending { .. } => " pending (hidden)",
+        Phase::Active { .. } => " active (hidden)",
+        Phase::Spent { .. } => " done (hidden)",
+        Phase::Passthrough => " passthrough",
+    };
+    line
+}
+
+/// What a one-off effect (tap, hold, inward swipe, corner) runs. Steps are queued
+/// instead, and replayed taps are already in the reaction's frames.
+fn once_exec(plan: &Plan, effect: Effect) -> Option<&Exec> {
+    match effect {
+        Effect::Step { .. } | Effect::Tap { .. } => None,
+        Effect::ZoneTap { zone } => plan.zones[zone].tap.as_ref(),
+        Effect::Hold { zone } => plan.zones[zone].hold.as_ref(),
+        Effect::SwipeIn { zone } => plan.zones[zone].swipe_in.as_ref(),
+        Effect::CornerTap { corner } => plan.corners.get(corner)?.tap.as_ref(),
+        Effect::CornerHold { corner } => plan.corners.get(corner)?.hold.as_ref(),
+    }
+}
+
+/// One `--debug` line for an effect, with what it runs here.
+pub fn effect_line(cfg: &Config, plan: &Plan, effect: Effect) -> String {
+    let edge = |zone: usize| edge_name(cfg.zones[zone].edge);
+    let what = match effect {
+        Effect::Step { zone, up } => {
+            let dir = if up { "up" } else { "down" };
+            return format!("step {dir} on {}", edge(zone));
+        }
+        Effect::Tap { slot } => return format!("tap replayed to the desktop (slot {slot})"),
+        Effect::ZoneTap { zone } => format!("tap on {}", edge(zone)),
+        Effect::Hold { zone } => format!("hold on {}", edge(zone)),
+        Effect::SwipeIn { zone } => format!("swipe in from {}", edge(zone)),
+        Effect::CornerTap { .. } => "corner tap".into(),
+        Effect::CornerHold { .. } => "corner hold".into(),
+    };
+    let runs = once_exec(plan, effect).map_or("nothing".into(), Exec::describe);
+    format!("{what}: {runs}")
 }
 
 pub fn edge_name(edge: Edge) -> &'static str {

@@ -15,6 +15,9 @@ All notable changes to this project are documented here. The format follows
 - On Sway and niri, built-in actions read your binds as on Hyprland: bound media keys
   are pressed, the others run `wpctl`, `brightnessctl` or `playerctl`.
 - `touchrail doctor` and the config page name the desktop they detected.
+- `touchrail record` writes what the touchpad sends, and `touchrail replay FILE` shows
+  what a recording does with the config, without a touchpad. Recordings in
+  `tests/recordings/` are replayed by the test suite.
 
 ## [0.4.0] - 2026-12-14
 
