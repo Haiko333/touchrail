@@ -68,7 +68,7 @@ impl Guard {
 /// The page words it in the user's language from the kind and the detail.
 fn exec_json(e: &Exec) -> Value {
     let (kind, detail) = match e {
-        Exec::Key(k) => ("key", format!("{k:?}")),
+        Exec::Keys(k) => ("key", exec::keys_name(k)),
         Exec::Cmd(c) => ("cmd", c.clone()),
         Exec::Unavailable(why) => ("unavailable", why.clone()),
     };
@@ -94,7 +94,7 @@ fn actions_json(env: &Env) -> Value {
     let pairs: serde_json::Map<String, Value> = P::ALL
         .into_iter()
         .map(|a| {
-            let (up, down) = a.ways();
+            let (up, down) = a.ways(env.desktop);
             let (up, down) = (exec::resolve(env, up), exec::resolve(env, down));
             (
                 a.name().to_string(),
@@ -139,8 +139,9 @@ fn state(path: &Path, env: &Env) -> Value {
         "plan": cfg.as_ref().map(|c| plan_json(&Plan::new(c, env))),
         "actions": actions_json(env),
         "env": {
-            "hyprland": env.hyprland,
-            "boundKeys": env.bound.iter().filter(|k| k.starts_with("XF86")).count(),
+            // Desktops touchrail does not know by name are left unnamed.
+            "desktop": (env.desktop != crate::catalog::Desktop::Other).then(|| env.desktop.name()),
+            "boundKeys": env.bound_media_keys(),
         },
         "daemon": {
             "running": matches!(crate::lock(), Ok(None)),

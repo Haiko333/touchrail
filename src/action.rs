@@ -123,20 +123,23 @@ impl Actions {
         }
     }
 
-    fn press(&mut self, key: evdev::KeyCode, times: u32) {
+    fn press(&mut self, keys: &[evdev::KeyCode], times: u32) {
         let result = match &mut self.keyboard {
-            Some(k) => k.press(key, times),
+            Some(k) => k.press(keys, times),
             None => Err(std::io::Error::other("no virtual keyboard")),
         };
         if let Err(e) = result {
-            eprintln!("touchrail: cannot press {key:?}: {e}");
+            eprintln!(
+                "touchrail: cannot press {}: {e}",
+                crate::exec::keys_name(keys)
+            );
         }
     }
 
     /// Run a one-off action (tap, hold, inward swipe, corner) right away.
     pub fn run(&mut self, exec: &Exec) {
         match exec {
-            Exec::Key(k) => self.press(*k, 1),
+            Exec::Keys(k) => self.press(k, 1),
             Exec::Cmd(cmd) => self.others.extend(spawn(cmd, 1)),
             Exec::Unavailable(why) => eprintln!("touchrail: action skipped, {why}"),
         }
@@ -163,7 +166,7 @@ impl Actions {
             }
             let exec = if q.pending > 0 { &z.up } else { &z.down };
             match exec {
-                Exec::Key(k) => keys.push((*k, q.pending.unsigned_abs())),
+                Exec::Keys(k) => keys.push((*k, q.pending.unsigned_abs())),
                 Exec::Cmd(cmd) => {
                     let (now, rest) = take(q.pending, cmd.contains(STEPS_VAR));
                     q.running = spawn(cmd, now);

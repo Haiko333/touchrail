@@ -245,13 +245,13 @@ terminal, and stops a few seconds after you close it.
 
 ### Built-in actions
 
-| Action | Use | Key pressed | Hyprland fallback when the key is not bound |
+| Action | Use | Key pressed | Fallback on Hyprland, Sway and niri when the key is not bound |
 |---|---|---|---|
 | `volume` | rail | Volume Up / Down | `wpctl` |
 | `brightness` | rail | Brightness Up / Down | `brightnessctl` |
 | `keyboard_backlight` | rail | Keyboard Backlight Up / Down | `brightnessctl -d *kbd_backlight*` |
 | `track` | rail | Next / Previous Song | `playerctl` |
-| `workspace` | rail | — | `hyprctl dispatch` (Lua or classic config) |
+| `workspace` | rail | see below | see below |
 | `mute`, `mic_mute` | tap, hold, swipe in, corner | Mute, Mic Mute | `wpctl` |
 | `play_pause`, `next_track`, `previous_track` | tap, hold, swipe in, corner | Play, Next, Previous | `playerctl` |
 | `keyboard_backlight_toggle` | tap, hold, swipe in, corner | Keyboard Backlight On/Off | `brightnessctl`: off ↔ full |
@@ -264,11 +264,22 @@ keys: it changes the volume or brightness and shows its own on-screen display.
 
 - **KDE Plasma, GNOME, Cinnamon, XFCE…** handle media keys out of the box. The step
   size is the desktop's own, usually 5%.
-- **Hyprland:** touchrail reads `hyprctl binds`. It presses the keys you have bound
-  (so a rail does exactly what your keyboard key does) and runs the fallback command
-  for the others. `workspace` only exists here.
-- **Sway, niri and other compositors** need media-key binds in their config, as
-  for a physical keyboard. Without them, use `cmd_up` / `cmd_down`.
+- **Hyprland, Sway and niri** do nothing with a media key you have not bound. touchrail
+  reads your binds (`hyprctl binds`, `swaymsg -t get_config`, niri's `config.kdl`),
+  presses the keys you have bound, so a rail does exactly what your keyboard key does,
+  and runs the fallback command for the others.
+- **Other compositors** (river, Wayfire…) need media-key binds in their config, as for
+  a physical keyboard. Without them, use `cmd_up` / `cmd_down`.
+
+`workspace` moves to the next or previous workspace with each desktop's own tool:
+
+| Desktop | How |
+|---|---|
+| Hyprland | `hyprctl dispatch` (Lua or classic config) |
+| Sway | `swaymsg workspace next_on_output` / `prev_on_output` |
+| niri | `niri msg action focus-workspace-down` / `up` |
+| KDE Plasma | KWin's *Switch to Next / Previous Desktop* shortcut, through `dbus-send` |
+| GNOME | presses Super+Page Down / Up, GNOME's default shortcut |
 
 `touchrail doctor` lists what every action will do on your machine.
 

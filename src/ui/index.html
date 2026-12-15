@@ -194,7 +194,8 @@ const I18N = {
     title: ["Your touchpad, ", "edge by edge."],
     running: "Running", reloadsOnApply: " · reloads on apply", notRunning: "Not running",
     startIt: " · start it: systemctl --user start touchrail", noPad: "No touchpad found",
-    hyprland: n => `Hyprland · ${n} media keys bound`, desktopKeys: "Media keys handled by your desktop",
+    bound: (d, n) => `${d} · ${n} media keys bound`, desktopKeys: "Media keys handled by your desktop",
+    desktopNamedKeys: d => `${d} · media keys handled by the desktop`,
     themeLabel: "Switch light or dark theme", langLabel: "Language",
     legendRail: "Rail", legendFree: "Free edge", legendDead: "Dead corner",
     startAfter: "Start after", deadCorners: "Dead corners",
@@ -234,7 +235,8 @@ const I18N = {
     title: ["Votre touchpad, ", "bord par bord."],
     running: "En marche", reloadsOnApply: " · rechargé quand vous appliquez", notRunning: "Arrêté",
     startIt: " · lancez-le : systemctl --user start touchrail", noPad: "Aucun touchpad trouvé",
-    hyprland: n => `Hyprland · ${n} touches multimédia liées`, desktopKeys: "Touches multimédia gérées par votre bureau",
+    bound: (d, n) => `${d} · ${n} touches multimédia liées`, desktopKeys: "Touches multimédia gérées par votre bureau",
+    desktopNamedKeys: d => `${d} · touches multimédia gérées par le bureau`,
     themeLabel: "Passer en thème clair ou sombre", langLabel: "Langue",
     legendRail: "Rail", legendFree: "Bord libre", legendDead: "Coin mort",
     startAfter: "Déclenchement après", deadCorners: "Coins morts",
@@ -625,7 +627,8 @@ function renderStatus() {
   items.push(h("span", {}, h("span", { class: "dot" + (s.daemon.running ? "" : " warn") }),
     h("b", {}, s.daemon.running ? t.running : t.notRunning), s.daemon.running ? t.reloadsOnApply : t.startIt));
   items.push(h("span", {}, s.touchpad ? s.touchpad.name : t.noPad));
-  items.push(h("span", {}, s.env.hyprland ? t.hyprland(s.env.boundKeys) : t.desktopKeys));
+  const d = s.env.desktop;
+  items.push(h("span", {}, s.env.boundKeys != null ? t.bound(d, s.env.boundKeys) : d ? t.desktopNamedKeys(d) : t.desktopKeys));
   items.push(h("span", { class: "path", title: s.path }, s.path.replace(/^\/home\/[^/]+/, "~")));
   document.getElementById("status").replaceChildren(...items);
 }
