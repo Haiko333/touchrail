@@ -58,6 +58,27 @@ The package installs the binary, the systemd user service, the udev rule that gi
 you access to the touchpad (see [Permissions](#permissions)) and loads the `uinput`
 module. Nothing else to do.
 
+### Any distribution: prebuilt binary
+
+Ubuntu, Debian, Fedora, openSUSE and the others: each
+[release](https://github.com/Haiko333/touchrail/releases/latest) has an archive for
+`x86_64` and `aarch64` with a static binary, which runs whatever your distribution's
+version, and the files it needs. Download the one for your machine (`uname -m`), then:
+
+```sh
+tar xzf touchrail-*-linux.tar.gz && cd touchrail-*-linux
+sudo install -Dm755 touchrail /usr/local/bin/touchrail
+sudo install -Dm644 71-touchrail.rules /etc/udev/rules.d/71-touchrail.rules
+sudo install -Dm644 touchrail-modules-load.conf /etc/modules-load.d/touchrail.conf
+sudo modprobe uinput
+sudo udevadm control --reload
+sudo udevadm trigger --subsystem-match=input --subsystem-match=misc --action=change
+sed 's|/usr/bin/|/usr/local/bin/|' touchrail.service \
+  | install -Dm644 /dev/stdin ~/.config/systemd/user/touchrail.service
+systemctl --user daemon-reload
+systemctl --user enable --now touchrail
+```
+
 ### Cargo
 
 ```sh
@@ -224,13 +245,13 @@ terminal, and stops a few seconds after you close it.
 
 ### Built-in actions
 
-| Action | Use | Key pressed | Hyprland fallback when the key is not bound |
+| Action | Use | Key pressed | Fallback on Hyprland, Sway and niri when the key is not bound |
 |---|---|---|---|
 | `volume` | rail | Volume Up / Down | `wpctl` |
 | `brightness` | rail | Brightness Up / Down | `brightnessctl` |
 | `keyboard_backlight` | rail | Keyboard Backlight Up / Down | `brightnessctl -d *kbd_backlight*` |
 | `track` | rail | Next / Previous Song | `playerctl` |
-| `workspace` | rail | — | `hyprctl dispatch` (Lua or classic config) |
+| `workspace` | rail | see below | see below |
 | `mute`, `mic_mute` | tap, hold, swipe in, corner | Mute, Mic Mute | `wpctl` |
 | `play_pause`, `next_track`, `previous_track` | tap, hold, swipe in, corner | Play, Next, Previous | `playerctl` |
 | `keyboard_backlight_toggle` | tap, hold, swipe in, corner | Keyboard Backlight On/Off | `brightnessctl`: off ↔ full |
@@ -243,11 +264,22 @@ keys: it changes the volume or brightness and shows its own on-screen display.
 
 - **KDE Plasma, GNOME, Cinnamon, XFCE…** handle media keys out of the box. The step
   size is the desktop's own, usually 5%.
-- **Hyprland:** touchrail reads `hyprctl binds`. It presses the keys you have bound
-  (so a rail does exactly what your keyboard key does) and runs the fallback command
-  for the others. `workspace` only exists here.
-- **Sway, niri and other compositors** need media-key binds in their config, as
-  for a physical keyboard. Without them, use `cmd_up` / `cmd_down`.
+- **Hyprland, Sway and niri** do nothing with a media key you have not bound. touchrail
+  reads your binds (`hyprctl binds`, `swaymsg -t get_config`, niri's `config.kdl`),
+  presses the keys you have bound, so a rail does exactly what your keyboard key does,
+  and runs the fallback command for the others.
+- **Other compositors** (river, Wayfire…) need media-key binds in their config, as for
+  a physical keyboard. Without them, use `cmd_up` / `cmd_down`.
+
+`workspace` moves to the next or previous workspace with each desktop's own tool:
+
+| Desktop | How |
+|---|---|
+| Hyprland | `hyprctl dispatch` (Lua or classic config) |
+| Sway | `swaymsg workspace next_on_output` / `prev_on_output` |
+| niri | `niri msg action focus-workspace-down` / `up` |
+| KDE Plasma | KWin's *Switch to Next / Previous Desktop* shortcut, through `dbus-send` |
+| GNOME | presses Super+Page Down / Up, GNOME's default shortcut |
 
 `touchrail doctor` lists what every action will do on your machine.
 
@@ -346,8 +378,14 @@ Press Ctrl+C when done, then `systemctl --user start touchrail`.
 | `touchrail doctor` | Check the config, permissions, uinput, the touchpad, the service, and what each action does on this machine. |
 | `touchrail devices` | List the touchpads the kernel sees, with access and type. |
 | `touchrail check-config` | Validate the config and exit. |
+| `touchrail record` | Write what the touchpad sends to stdout, until Ctrl+C. Stop the service first. |
+| `touchrail replay FILE` | Show what a recording does with the config, step by step, without a touchpad. |
 
 All of them take `--config PATH`.
+
+`touchrail record > touch.rec` is the best thing to attach to a bug report: it lets
+anyone replay exactly what your touchpad did. It contains only touch positions and
+button states, no keyboard input.
 
 ## How it works
 
@@ -418,9 +456,10 @@ Start with `touchrail doctor`; it names what is missing.
   never sees the touch a rail holds back. A palm that lands on a rail and travels
   along it can still trigger a step. Palm reports from the firmware, the threshold and
   the dead corners keep this rare.
-- **A long press on a rail does nothing.** A touch that rests on a rail for more than
-  180 ms and lifts without moving is held back like a slide that never started. It
-  does not reach the desktop as a click. Shorter taps click (or run `cmd_tap`).
+- **A long press on a rail is not a click.** A touch that rests on a rail for more than
+  180 ms and lifts without moving is held back like a slide that never started. At
+  0.6 s it runs the rail's `hold` action, if the rail has one; otherwise it does
+  nothing. Shorter taps click (or run `tap`).
 - **One touchpad** is handled at a time.
 - **Built-in USB touchpads** (rare) are tagged as external on the copy, so libinput
   will not pair disable-while-typing with them.

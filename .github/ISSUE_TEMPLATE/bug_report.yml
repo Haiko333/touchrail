@@ -42,6 +42,14 @@ body:
     validations:
       required: true
   - type: textarea
+    id: recording
+    attributes:
+      label: Recording (optional, very helpful)
+      description: |
+        With the service stopped, run `touchrail record > touch.rec`, reproduce the
+        problem, press Ctrl+C, and attach `touch.rec`. Maintainers can then replay
+        exactly what your touchpad sent with `touchrail replay touch.rec`.
+  - type: textarea
     id: libinput
     attributes:
       label: libinput list-devices

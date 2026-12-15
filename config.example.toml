@@ -20,7 +20,7 @@ dead_corner_percent = 10.0
 #   edge                  "left" | "right" | "top" | "bottom"
 #   action                what sliding does, built in and working on any desktop:
 #                         "volume" | "brightness" | "keyboard_backlight" | "track"
-#                         | "workspace" (Hyprland)
+#                         | "workspace" (Hyprland, Sway, niri, KDE, GNOME)
 #   cmd_up / cmd_down     or your own commands instead of action (up on left/right
 #                         edges, right on top/bottom edges)
 #   mode                  "slider" (default): one step per step_distance travelled
@@ -40,8 +40,8 @@ dead_corner_percent = 10.0
 #                         or a command with cmd_*
 #
 # Built-in actions press your keyboard's media keys, so your desktop shows its own
-# on-screen display. On Hyprland, keys you have not bound run wpctl, brightnessctl,
-# playerctl or hyprctl instead. `touchrail doctor` shows what each action does here.
+# on-screen display. On Hyprland, Sway and niri, keys you have not bound run wpctl,
+# brightnessctl or playerctl instead. `touchrail doctor` shows what each action does here.
 #
 # Commands run with `sh -c`, one at a time per rail. Steps made while a command runs
 # are merged: the next run gets their count in $TOUCHRAIL_STEPS. A command that does

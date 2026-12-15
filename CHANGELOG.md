@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Releases are built and published by CI when a tag is pushed, with static (musl)
+  binaries for `x86_64` and `aarch64` that run on any distribution, packed with the
+  udev rule, the systemd user service and the uinput autoload file.
+- `action = "workspace"` works on Sway, niri, KDE Plasma and GNOME, not only Hyprland.
+- On Sway and niri, built-in actions read your binds as on Hyprland: bound media keys
+  are pressed, the others run `wpctl`, `brightnessctl` or `playerctl`.
+- `touchrail doctor` and the config page name the desktop they detected.
+- `touchrail record` writes what the touchpad sends, and `touchrail replay FILE` shows
+  what a recording does with the config, without a touchpad. Recordings in
+  `tests/recordings/` are replayed by the test suite.
+
 ## [0.4.0] - 2026-12-14
 
 ### Added

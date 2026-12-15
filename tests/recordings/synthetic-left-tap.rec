@@ -1,0 +1,20 @@
+touchrail-recording 1
+# Synthetic: written by hand to test the replay path, not taken from a touchpad.
+name synthetic touchpad
+x 0 1000
+y 0 1000
+slots 5
+keys 272 325 330 333 334
+0 3 47 0
+0 3 57 1
+0 3 53 40
+0 3 54 500
+0 1 330 1
+0 1 325 1
+0 3 0 40
+0 3 1 500
+0 0 0 0
+80 3 57 -1
+80 1 330 0
+80 1 325 0
+80 0 0 0

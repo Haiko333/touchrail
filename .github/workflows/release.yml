@@ -1,0 +1,77 @@
+name: Release
+
+# Push a tag vX.Y.Z (matching Cargo.toml) to publish static binaries and the dist/ files.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      TARGET: ${{ matrix.arch }}-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ env.TARGET }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Check the tag matches Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME != Cargo.toml $version"; exit 1; }
+      - run: cargo test --locked
+      # musl, statically linked: runs on any distribution, whatever its glibc version.
+      - run: cargo build --release --locked --target "$TARGET"
+      - name: Package
+        run: |
+          name=touchrail-${{ matrix.arch }}-linux
+          mkdir "$name"
+          cp "target/$TARGET/release/touchrail" dist/* config.example.toml README.md LICENSE "$name/"
+          tar czf "$name.tar.gz" "$name"
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.arch }}
+          path: touchrail-*.tar.gz*
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Release notes from CHANGELOG.md
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          awk -v h="## [$version]" 'index($0, h) == 1 {on = 1; next} /^## \[/ {on = 0} on' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "no CHANGELOG.md section for $version"; exit 1; }
+          printf '\n**Install:** see the [README](%s#install). The archives hold a static binary for any Linux distribution, the udev rule, the systemd user service and the uinput autoload file.\n' \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" >> notes.md
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" touchrail-*.tar.gz* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" touchrail-*.tar.gz* \
+              --title "touchrail ${GITHUB_REF_NAME#v}" --notes-file notes.md
+          fi
