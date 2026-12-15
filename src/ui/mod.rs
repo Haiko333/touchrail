@@ -117,6 +117,19 @@ fn actions_json(env: &Env) -> Value {
     json!({ "pair": pairs, "once": onces })
 }
 
+/// Apps a rail can be for: open windows first (their names are exact), then installed ones.
+fn apps_json(env: &Env) -> Value {
+    let open = crate::focus::open_apps(env.desktop);
+    let installed = crate::focus::installed_apps()
+        .into_iter()
+        .filter(|a| !open.iter().any(|o| o.eq_ignore_ascii_case(&a.id)));
+    let open = open
+        .iter()
+        .map(|id| json!({ "id": id, "name": id, "open": true }));
+    let installed = installed.map(|a| json!({ "id": a.id, "name": a.name, "open": false }));
+    Value::Array(open.chain(installed).collect())
+}
+
 fn state(path: &Path, env: &Env) -> Value {
     // Looking must not write anything: without a file, show the defaults; Apply creates it.
     let loaded = if path.exists() {
@@ -138,10 +151,12 @@ fn state(path: &Path, env: &Env) -> Value {
         "configError": error,
         "plan": cfg.as_ref().map(|c| plan_json(&Plan::new(c, env))),
         "actions": actions_json(env),
+        "apps": apps_json(env),
         "env": {
             // Desktops touchrail does not know by name are left unnamed.
             "desktop": (env.desktop != crate::catalog::Desktop::Other).then(|| env.desktop.name()),
             "boundKeys": env.bound_media_keys(),
+            "appRails": crate::focus::knows_focus(env.desktop),
         },
         "daemon": {
             "running": matches!(crate::lock(), Ok(None)),

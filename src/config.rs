@@ -42,6 +42,10 @@ pub enum Once {
 #[serde(deny_unknown_fields)]
 pub struct Zone {
     pub edge: Edge,
+    /// Only while this app has the focus (window class or app id, any case). Such a rail
+    /// replaces a rail for every app where both overlap.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
     #[serde(default, skip_serializing_if = "is_slider")]
     pub mode: Mode,
     pub width_percent: f64,
@@ -162,7 +166,19 @@ impl Zone {
         )
     }
 
+    /// The app this rail is for, lowercased: matching ignores case.
+    pub fn app_key(&self) -> Option<String> {
+        self.app.as_deref().map(str::to_lowercase)
+    }
+
     fn validate(&self) -> Result<(), String> {
+        if let Some(app) = &self.app
+            && (app.trim().is_empty() || app.trim() != app || app.chars().any(char::is_control))
+        {
+            return Err(format!(
+                "app = {app:?} must be a window class, like \"mpv\""
+            ));
+        }
         match (&self.action, &self.cmd_up, &self.cmd_down) {
             (Some(_), None, None) | (None, Some(_), Some(_)) => {}
             (Some(_), _, _) => return Err("set action or cmd_up/cmd_down, not both".into()),
@@ -263,9 +279,9 @@ impl Config {
             for (j, b) in self.zones.iter().enumerate().skip(i + 1) {
                 let (a0, a1) = a.span(self.dead_corner_percent);
                 let (b0, b1) = b.span(self.dead_corner_percent);
-                if a.edge == b.edge && a0 < b1 && b0 < a1 {
+                if a.edge == b.edge && a.app_key() == b.app_key() && a0 < b1 && b0 < a1 {
                     return Err(format!(
-                        "zone[{i}] and zone[{j}] overlap on the same edge: set from_percent/to_percent"
+                        "zone[{i}] and zone[{j}] overlap on the same edge: set from_percent/to_percent, or an app"
                     ));
                 }
             }
@@ -414,6 +430,23 @@ mod tests {
             "{ZONE}action = \"volume\"\nto_percent = 50.0\n{ZONE}action = \"brightness\"\nfrom_percent = 50.0\n"
         );
         assert!(Config::parse(&split).is_ok(), "touching is not overlapping");
+        let for_app =
+            format!("{ZONE}action = \"volume\"\n{ZONE}action = \"track\"\napp = \"mpv\"\n");
+        assert!(
+            Config::parse(&for_app).is_ok(),
+            "an app rail may cover a general one"
+        );
+        let same_app = format!(
+            "{ZONE}action = \"volume\"\napp = \"MPV\"\n{ZONE}action = \"track\"\napp = \"mpv\"\n"
+        );
+        assert!(Config::parse(&same_app).unwrap_err().contains("overlap"));
+        for bad in ["", " mpv", "a\\nb"] {
+            let z = format!("{ZONE}action = \"volume\"\napp = \"{bad}\"\n");
+            assert!(
+                Config::parse(&z).unwrap_err().contains("window class"),
+                "{bad:?}"
+            );
+        }
         let corner = "[[corner]]\nposition = \"top-left\"\ntap = \"mute\"\n";
         assert!(Config::parse(&format!("{corner}{corner}")).is_err());
         assert!(Config::parse(&format!("dead_corner_percent = 0.0\n{corner}")).is_err());

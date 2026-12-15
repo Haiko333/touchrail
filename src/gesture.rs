@@ -145,6 +145,20 @@ struct ZoneArea {
     has_tap: bool,
     has_hold: bool,
     has_swipe_in: bool,
+    /// Lowercased app the rail is for, or `None` for every app.
+    app: Option<String>,
+}
+
+impl ZoneArea {
+    fn contains(&self, x: f64, y: f64) -> bool {
+        let (across, along) = match self.edge {
+            Edge::Left => (x, y),
+            Edge::Right => (100.0 - x, y),
+            Edge::Top => (y, x),
+            Edge::Bottom => (100.0 - y, x),
+        };
+        across <= self.width && along >= self.from && along <= self.to
+    }
 }
 
 struct CornerArea {
@@ -159,6 +173,8 @@ pub struct Gesture {
     corner_size: f64,
     threshold: f64,
     phase: Phase,
+    /// Lowercased app with the focus when the current touch landed.
+    focused: Option<String>,
 }
 
 /// Touches of the real device, in percent of the axis ranges `(min, max)`.
@@ -238,6 +254,7 @@ impl Gesture {
                         has_tap: z.tap().is_some(),
                         has_hold: z.hold().is_some(),
                         has_swipe_in: z.swipe_in().is_some(),
+                        app: z.app_key(),
                     }
                 })
                 .collect(),
@@ -253,6 +270,7 @@ impl Gesture {
             corner_size: cfg.dead_corner_percent,
             threshold: cfg.threshold_percent,
             phase: Phase::Idle,
+            focused: None,
         }
     }
 
@@ -265,16 +283,32 @@ impl Gesture {
         self.phase = Phase::Passthrough;
     }
 
+    /// The rail under (x, y): the focused app's own rail first, then a rail for every app.
     pub fn zone_at(&self, x: f64, y: f64) -> Option<usize> {
-        self.zones.iter().position(|z| {
-            let (across, along) = match z.edge {
-                Edge::Left => (x, y),
-                Edge::Right => (100.0 - x, y),
-                Edge::Top => (y, x),
-                Edge::Bottom => (100.0 - y, x),
-            };
-            across <= z.width && along >= z.from && along <= z.to
-        })
+        let find = |app: Option<&str>| {
+            self.zones
+                .iter()
+                .position(|z| z.app.as_deref() == app && z.contains(x, y))
+        };
+        self.focused
+            .as_deref()
+            .and_then(|app| find(Some(app)))
+            .or_else(|| find(None))
+    }
+
+    /// A finger is landing on a rail meant for one app: the caller must say which app has
+    /// the focus, with [`Gesture::set_focused`], before passing the frame.
+    pub fn wants_focus(&self, touches: &[Touch]) -> bool {
+        let [t] = touches else { return false };
+        self.phase == Phase::Idle
+            && self
+                .zones
+                .iter()
+                .any(|z| z.app.is_some() && z.contains(t.x, t.y))
+    }
+
+    pub fn set_focused(&mut self, app: Option<&str>) {
+        self.focused = app.map(str::to_lowercase);
     }
 
     /// The configured corner under (x, y). Corners are dead_corner_percent of each axis.
@@ -1035,6 +1069,48 @@ cmd_down = "left"
         assert_eq!(g.zone_at(4.0, 70.0), Some(1));
         assert_eq!(g.zone_at(4.0, 5.0), None, "dead corner still applies");
         assert_eq!(g.zone_at(4.0, 95.0), None);
+    }
+
+    #[test]
+    fn the_focused_apps_rail_wins_over_the_rail_for_every_app() {
+        let cfg = "[[zone]]\nedge = \"left\"\nwidth_percent = 8.0\nstep_distance_percent = 4.0\n\
+                   action = \"volume\"\n\
+                   [[zone]]\nedge = \"left\"\nwidth_percent = 8.0\nstep_distance_percent = 4.0\n\
+                   action = \"track\"\napp = \"MPV\"\nto_percent = 50.0\n\
+                   [[zone]]\nedge = \"top\"\nwidth_percent = 8.0\nstep_distance_percent = 4.0\n\
+                   action = \"workspace\"\napp = \"firefox\"\n";
+        let mut g = Gesture::new(&Config::parse(cfg).unwrap());
+        assert!(g.wants_focus(&[t(4.0, 30.0)]), "lands on mpv's rail");
+        assert!(
+            !g.wants_focus(&[t(4.0, 70.0)]),
+            "only the rail for every app here"
+        );
+        assert!(!g.wants_focus(&[t(50.0, 50.0)]));
+        assert_eq!(
+            g.zone_at(4.0, 30.0),
+            Some(0),
+            "no app known: the general rail"
+        );
+        assert_eq!(g.zone_at(50.0, 4.0), None, "firefox's rail needs firefox");
+        g.set_focused(Some("mpv"));
+        assert_eq!(g.zone_at(4.0, 30.0), Some(1), "case is ignored");
+        assert_eq!(g.zone_at(4.0, 70.0), Some(0), "mpv's rail stops at 50%");
+        g.set_focused(Some("org.gnome.Nautilus"));
+        assert_eq!(g.zone_at(4.0, 30.0), Some(0));
+        g.set_focused(Some("mpv"));
+        let out = g.frame(&[t(4.0, 30.0)], false, 0);
+        assert_eq!(out.hidden, Some(0));
+        assert!(matches!(
+            g.phase(),
+            Phase::Pending {
+                target: Target::Zone(1),
+                ..
+            }
+        ));
+        assert!(
+            !g.wants_focus(&[t(4.0, 30.0)]),
+            "asked once, when the finger lands"
+        );
     }
 
     #[test]

@@ -6,6 +6,7 @@ mod device;
 mod doctor;
 mod engine;
 mod exec;
+mod focus;
 mod gesture;
 mod mirror;
 mod record;

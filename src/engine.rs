@@ -43,13 +43,18 @@ impl Engine {
         gesture::touches(self.mirror.real(), self.x, self.y)
     }
 
-    /// A frame of the real pad just ended (`feed` returned `Frame`).
-    pub fn frame(&mut self, now_ms: u64) -> Reaction {
+    /// A frame of the real pad just ended (`feed` returned `Frame`). `focus` names the
+    /// focused app; it is asked only when a finger lands on a rail meant for one app.
+    pub fn frame(&mut self, now_ms: u64, focus: impl FnOnce() -> Option<String>) -> Reaction {
         let real = self.mirror.real();
         let button = [KeyCode::BTN_LEFT, KeyCode::BTN_RIGHT, KeyCode::BTN_MIDDLE]
             .iter()
             .any(|k| real.keys.get(&k.0) == Some(&1));
-        let out = self.gesture.frame(&self.touches(), button, now_ms);
+        let touches = self.touches();
+        if self.gesture.wants_focus(&touches) {
+            self.gesture.set_focused(focus().as_deref());
+        }
+        let out = self.gesture.frame(&touches, button, now_ms);
         self.react(out)
     }
 
