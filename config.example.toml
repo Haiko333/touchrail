@@ -18,6 +18,8 @@ dead_corner_percent = 10.0
 
 # One [[zone]] per rail:
 #   edge                  "left" | "right" | "top" | "bottom"
+#   app                   only while this app has the focus, e.g. "mpv" (Hyprland,
+#                         Sway, niri); it then replaces the rail for every app there
 #   action                what sliding does, built in and working on any desktop:
 #                         "volume" | "brightness" | "keyboard_backlight" | "track"
 #                         | "workspace" (Hyprland, Sway, niri, KDE, GNOME)

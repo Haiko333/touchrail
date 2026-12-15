@@ -1,10 +1,12 @@
 //! The running daemon: wait for the touchpad, grab it, mirror it, run zone commands.
 
 use crate::action::Actions;
+use crate::catalog::Desktop;
 use crate::config::{self, Config, Edge};
 use crate::device::{self, Pad};
 use crate::engine::{Engine, Reaction};
 use crate::exec::{self, Exec, Plan};
+use crate::focus;
 use crate::gesture::{self, Effect, Phase, Target};
 use crate::mirror::Fed;
 use evdev::uinput::VirtualDevice;
@@ -60,17 +62,28 @@ enum Reload {
 pub struct Setup {
     pub cfg: Config,
     pub plan: Plan,
+    pub desktop: Desktop,
 }
 
 impl Setup {
     pub fn new(cfg: Config) -> Setup {
-        let plan = Plan::new(&cfg, &exec::detect());
+        let env = exec::detect();
+        let plan = Plan::new(&cfg, &env);
+        if cfg.zones.iter().any(|z| z.app.is_some()) && !focus::knows_focus(env.desktop) {
+            eprintln!(
+                "touchrail: rails with `app` only work on Hyprland, Sway and niri: here they never apply"
+            );
+        }
         for (what, e) in plan.describe(&cfg) {
             if let Exec::Unavailable(why) = e {
                 eprintln!("touchrail: {what} is unavailable: {why}");
             }
         }
-        Setup { cfg, plan }
+        Setup {
+            cfg,
+            plan,
+            desktop: env.desktop,
+        }
     }
 }
 
@@ -322,7 +335,8 @@ impl Session {
             .unwrap_or_default()
             .as_millis() as u64;
         let before = self.engine.gesture.phase();
-        let r = self.engine.frame(now);
+        let desktop = setup.desktop;
+        let r = self.engine.frame(now, || focus::focused_app(desktop));
         self.apply(setup, actions, r, now)?;
         if self.debug {
             let touches = self.engine.touches();

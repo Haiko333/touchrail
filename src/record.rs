@@ -194,7 +194,8 @@ pub fn replay(cfg: &Config, plan: &Plan, rec: &Recording) -> Replayed {
             Fed::Partial => {}
             Fed::Frame => {
                 let before = engine.gesture.phase();
-                let r = engine.frame(at);
+                // A recording does not say which app had the focus.
+                let r = engine.frame(at, || None);
                 // Effects first, then the frame: the order `--debug` prints them in.
                 out.add(cfg, plan, at, r);
                 let touches = engine.touches();

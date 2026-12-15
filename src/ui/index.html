@@ -108,6 +108,12 @@ main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 400px; }
 .legend span.off::before { background: transparent; border: 2px dashed var(--line-2); }
 .legend span.dead::before { background: repeating-linear-gradient(45deg, var(--hatch) 0 3px, transparent 3px 6px); border: 1px solid var(--line-2); }
 .detect { display: flex; gap: 24px; flex-wrap: wrap; }
+.apps { display: flex; flex-direction: column; gap: 8px; }
+.apps-bar { display: flex; gap: 10px 12px; flex-wrap: wrap; align-items: center; }
+.apps .seg { flex-wrap: wrap; max-width: 100%; }
+.apps .seg button { max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.apps form { display: flex; gap: 8px; flex-wrap: wrap; }
+.apps form input { flex: 1 1 160px; max-width: 280px; }
 .detect .field { width: 220px; }
 aside { background: var(--sheet); border-left: 1px solid var(--line); padding: 26px 28px 22px; display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .crumb { color: var(--ink-2); font-size: 13px; }
@@ -177,6 +183,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 0; width: 100%; }
 <main id="app">
   <section class="stage">
     <h1 id="title"></h1>
+    <div class="apps" id="apps"></div>
     <div class="diagram" id="diagram"></div>
     <ul class="list" id="list" aria-label="Rails"></ul>
     <div class="under">
@@ -213,6 +220,10 @@ const I18N = {
       keyboard_backlight_toggle: "kbd light", caps_lock: "caps", num_lock: "num", screenshot: "screenshot", lock_screen: "lock" },
     slideToChange: "slide to change", swipeToTrigger: "swipe to trigger",
     editing: "Editing", slide: "Slide", up: "Up", down: "Down", right: "Right", left: "Left",
+    appsLabel: "Show the rails of", everyApp: "Every app", addApp: "+ App", appName: "App name", appPlaceholder: "mpv, firefox…",
+    add: "Add", cancel: "Cancel", openApp: "open",
+    appHint: a => `While ${a} has the focus, its rails replace the others where they overlap. Edges without one keep the rails of every app.`,
+    appUnsupported: "Rails for one app work on Hyprland, Sway and niri. On this desktop, only the rails of every app apply.",
     mode: "Mode", slider: "Slider", swipe: "Swipe",
     sliderHint: "One step every step distance, while the finger moves.", swipeHint: "One step once the finger travels the step distance.",
     width: "Width", step: "Step", trigger: "Trigger", accel: "Acceleration on fast slides", from: "From", to: "To",
@@ -255,6 +266,10 @@ const I18N = {
     gHoldShort: "appui", gSwipeShort: "swipe",
     slideToChange: "glisser pour régler", swipeToTrigger: "glisser pour déclencher",
     editing: "Modification", slide: "Glissement", up: "Haut", down: "Bas", right: "Droite", left: "Gauche",
+    appsLabel: "Afficher les rails de", everyApp: "Toutes les apps", addApp: "+ App", appName: "Nom de l'application", appPlaceholder: "mpv, firefox…",
+    add: "Ajouter", cancel: "Annuler", openApp: "ouverte",
+    appHint: a => `Quand ${a} est au premier plan, ses rails remplacent les autres là où ils se chevauchent. Les bords sans rail pour ${a} gardent ceux de toutes les apps.`,
+    appUnsupported: "Les rails propres à une application fonctionnent sous Hyprland, Sway et niri. Sur ce bureau, seuls les rails de toutes les apps s'appliquent.",
     mode: "Mode", slider: "Curseur", swipe: "Swipe",
     sliderHint: "Un cran à chaque pas parcouru, tant que le doigt bouge.", swipeHint: "Un seul cran quand le doigt a parcouru le pas.",
     width: "Largeur", step: "Pas", trigger: "Déclenchement", accel: "Accélération sur les glissements rapides", from: "De", to: "À",
@@ -288,6 +303,8 @@ try { if (token) sessionStorage.setItem("touchrail-token", token); else token = 
 if (location.search) history.replaceState(null, "", "/");
 
 let state = null, saved = null, cfg = null, plan = null, sel = null, checkError = null, intro = true, busy = false;
+// The app whose rails are shown (null: the rails of every app), and whether the add field is open.
+let view = null, adding = false;
 
 function h(tag, attrs, ...kids) {
   const svg = ["svg","g","rect","path","text","circle","defs","pattern","line","tspan"].includes(tag);
@@ -321,7 +338,15 @@ function toast(msg, err) {
 }
 
 /* ---- config helpers ---- */
-const zonesOn = edge => cfg.zone.map((z, i) => [z, i]).filter(([z]) => z.edge === edge);
+const sameApp = (a, b) => (a ?? "").toLowerCase() === (b ?? "").toLowerCase();
+const inView = z => sameApp(z.app, view);
+const zonesOn = edge => cfg.zone.map((z, i) => [z, i]).filter(([z]) => z.edge === edge && inView(z));
+// Apps with rails, in config order, one spelling each, plus the one being shown.
+function views() {
+  const apps = [];
+  for (const a of [...cfg.zone.map(z => z.app), view]) if (a && !apps.some(b => sameApp(a, b))) apps.push(a);
+  return apps;
+}
 const span = z => [z.from_percent ?? cfg.dead_corner_percent, z.to_percent ?? 100 - cfg.dead_corner_percent];
 const once = (o, key) => o[key] ? { kind: "action", value: o[key] } : o["cmd_" + key] != null ? { kind: "cmd", value: o["cmd_" + key] } : null;
 function setOnce(o, key, choice, cmd) {
@@ -515,7 +540,7 @@ function zonePanel(idx) {
   const [from, to] = span(z);
   const lines = p ? [[vertical ? t.slideUp : t.slideRight, p.up], [vertical ? t.slideDown : t.slideLeft, p.down], [t.gTap, p.tap], [t.gHold, p.hold], [t.gSwipe, p.swipe_in]] : [];
   return h("div", { class: "panel" },
-    h("div", {}, h("div", { class: "crumb" }, t.editing), h("h2", {}, t.railName(z.edge))),
+    h("div", {}, h("div", { class: "crumb" }, t.editing + (z.app ? " · " + z.app : "")), h("h2", {}, t.railName(z.edge))),
     field(t.slide, slide), cmds,
     h("div", { class: "field" }, h("span", { class: "lbl" }, t.mode), mode, h("p", { class: "hint" }, slider ? t.sliderHint : t.swipeHint)),
     h("div", { class: "row" },
@@ -539,7 +564,7 @@ function freePanel(edge) {
   const add = h("select", { id: "add", onchange: e => {
       const v = e.target.value; if (!v) return;
       const side = edge === "left" || edge === "right";
-      const z = { edge, width_percent: side ? 8 : 6, step_distance_percent: side ? 4 : 12 };
+      const z = { edge, ...(view ? { app: view } : {}), width_percent: side ? 8 : 6, step_distance_percent: side ? 4 : 12 };
       if (v === "cmd") { z.cmd_up = ""; z.cmd_down = ""; } else z.action = v;
       cfg.zone.push(z); sel = { kind: "zone", key: cfg.zone.length - 1 }; edited(); renderSide();
     } },
@@ -582,7 +607,7 @@ function cornerPanel(pos) {
 function renderSide() {
   const side = document.getElementById("side");
   let body;
-  if (!sel) sel = cfg.zone.length ? { kind: "zone", key: 0 } : { kind: "edge", key: "left" };
+  if (!sel) { const i = cfg.zone.findIndex(inView); sel = i >= 0 ? { kind: "zone", key: i } : { kind: "edge", key: "left" }; }
   if (sel.kind === "zone" && cfg.zone[sel.key]) body = zonePanel(sel.key);
   else if (sel.kind === "corner") body = cornerPanel(sel.key);
   else body = freePanel(sel.kind === "edge" ? sel.key : "left");
@@ -633,7 +658,31 @@ function renderStatus() {
   document.getElementById("status").replaceChildren(...items);
 }
 
-function render() { renderChrome(); renderStatus(); if (cfg) { renderDiagram(); renderDetect(); renderSide(); } }
+function showView(app) { view = app; adding = false; sel = null; renderApps(); renderDiagram(); renderSide(); }
+function renderApps() {
+  const t = T(), apps = state.apps || [];
+  const pick = h("div", { class: "seg", role: "group", "aria-label": t.appsLabel },
+    [null, ...views()].map(a => h("button", { type: "button", "aria-pressed": sameApp(a, view) ? "true" : "false", title: a || null, onclick: () => showView(a) }, a || t.everyApp)));
+  let add;
+  if (adding) {
+    const input = h("input", { type: "text", id: "app-name", list: "app-list", placeholder: t.appPlaceholder, "aria-label": t.appName, autocomplete: "off", required: true });
+    add = h("form", { onsubmit: e => {
+        e.preventDefault();
+        const name = input.value.trim();
+        if (name) showView(views().find(a => sameApp(a, name)) ?? name);
+      } },
+      input,
+      h("datalist", { id: "app-list" }, apps.map(a => h("option", { value: a.id, label: a.open ? `${a.name} · ${t.openApp}` : a.name }))),
+      h("button", { class: "btn", type: "submit" }, t.add),
+      h("button", { class: "btn btn--ghost", type: "button", onclick: () => { adding = false; renderApps(); } }, t.cancel));
+  } else {
+    add = h("button", { class: "btn btn--ghost", type: "button", onclick: () => { adding = true; renderApps(); document.getElementById("app-name").focus(); } }, t.addApp);
+  }
+  const notes = view ? [h("p", { class: "hint" }, t.appHint(view)), state.env.appRails ? null : h("p", { class: "note" }, t.appUnsupported)] : [];
+  document.getElementById("apps").replaceChildren(h("div", { class: "apps-bar" }, pick, add), ...notes);
+}
+
+function render() { renderChrome(); renderStatus(); if (cfg) { renderApps(); renderDiagram(); renderDetect(); renderSide(); } }
 
 let checkTimer = null;
 function scheduleCheck() {
@@ -671,6 +720,7 @@ function load(s) {
   saved = clone(s.config); saved.corner = saved.corner || [];
   cfg = clone(saved); plan = s.plan; checkError = null;
   if (sel && sel.kind === "zone" && !cfg.zone[sel.key]) sel = null;
+  if (view && !cfg.zone.some(inView)) view = null;
   render();
 }
 

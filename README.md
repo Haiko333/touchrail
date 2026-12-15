@@ -191,6 +191,7 @@ action = "brightness"
 | Key | Default | Meaning |
 |---|---|---|
 | `edge` | required | `left`, `right`, `top` or `bottom`. |
+| `app` | every app | Only while this app has the focus: its window class or app id, any case. See [Rails for one app](#rails-for-one-app). |
 | `action` | — | A [built-in action](#built-in-actions) for sliding: `volume`, `brightness`, `keyboard_backlight`, `track`, `workspace`. |
 | `cmd_up`, `cmd_down` | — | Your own commands instead of `action`. Up on left/right edges, right on top/bottom edges. |
 | `mode` | `"slider"` | `"slider"`: one step every `step_distance_percent`. `"swipe"`: one step when the finger has travelled `step_distance_percent`, then nothing until it lifts. |
@@ -205,6 +206,30 @@ action = "brightness"
 `tap`, `hold` and `swipe_in` take `mute`, `mic_mute`, `play_pause`, `next_track`,
 `previous_track`, `keyboard_backlight_toggle`, `caps_lock`, `num_lock`, `screenshot` or
 `lock_screen`; their `cmd_` versions take a command.
+
+### Rails for one app
+
+On Hyprland, Sway and niri, a rail can belong to one app. While that app has the focus,
+its rail replaces the rail for every app where the two overlap; elsewhere the usual
+rails stay.
+
+```toml
+# In mpv, the upper half of the left edge seeks instead of changing the volume.
+[[zone]]
+edge = "left"
+app = "mpv"
+width_percent = 8.0
+step_distance_percent = 4.0
+to_percent = 50.0
+cmd_up = "playerctl position 5+"
+cmd_down = "playerctl position 5-"
+```
+
+`app` is the window class (`hyprctl clients`), the app id (`swaymsg -t get_tree`,
+`niri msg windows`) or, for most apps, the name of their `.desktop` file. The config
+page lists the apps open now and the installed ones, so you can pick the exact name.
+touchrail asks the compositor which app has the focus when a finger lands on such a
+rail. KDE and GNOME do not tell other programs, so there these rails never apply.
 
 ### Corners
 

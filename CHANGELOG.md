@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Rails for one app: `app = "mpv"` on a `[[zone]]` makes it apply only while that app
+  has the focus, in place of the rail for every app where they overlap (Hyprland, Sway,
+  niri). The config page shows the rails of each app and suggests the exact names of
+  the apps open now and installed.
 - Releases are built and published by CI when a tag is pushed, with static (musl)
   binaries for `x86_64` and `aarch64` that run on any distribution, packed with the
   udev rule, the systemd user service and the uinput autoload file.

@@ -56,7 +56,10 @@ both drive it:
    if the user bound it (read from `hyprctl binds`, `swaymsg -t get_config`, niri's
    `config.kdl`), else run the fallback command. `workspace` has a per-desktop way.
    `doctor` and the config page show this resolution.
-6. `action.rs` runs shell commands (`sh -c`), one at a time per zone; steps arriving while
+6. `focus.rs` asks Hyprland/Sway/niri sockets which app has the focus, only when a finger
+   lands on a rail with `app` (`Gesture::wants_focus`); the matching app's rail wins in
+   `Gesture::zone_at`. It also lists open and installed (`.desktop`) apps for the page.
+7. `action.rs` runs shell commands (`sh -c`), one at a time per zone; steps arriving while
    one runs are merged into a net count passed as `$TOUCHRAIL_STEPS`; 10 s timeout.
 
 `config.rs` parses/validates TOML; the default config is `config.example.toml`, embedded
