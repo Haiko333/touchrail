@@ -47,6 +47,7 @@ SCENES = [
     ("slider", 7.5),
     ("pointer", 4.5),
     ("gestures", 9.0),
+    ("apps", 8.0),
     ("config", 7.0),
     ("frames", 6.5),
     ("end", 3.2),
@@ -57,7 +58,7 @@ for _name, _d in SCENES:
     STARTS[_name] = (_t, _t + _d)
     _t += _d
 TOTAL = _t
-GIF_SCENES = ("slider", "pointer", "gestures", "config")
+GIF_SCENES = ("slider", "pointer", "gestures", "apps", "config")
 # Real captures of `touchrail config`, taken with a demo config (see docs/demo/README.md).
 SHOTS = ("config-en.png", "config-fr.png")
 
@@ -551,6 +552,98 @@ def scene_gestures(p, d):
     return "".join(out)
 
 
+APP_CFG = [
+    ("[[zone]]", MUTED),
+    ('edge = "left"', TEXT),
+    ('app = "mpv"', GREEN),
+    ("to_percent = 50.0", TEXT),
+    ('cmd_up = "playerctl position 5+"', TEXT),
+    ('cmd_down = "playerctl position 5-"', TEXT),
+]
+
+
+def window(x, y, w, h, name, focused, op):
+    edge = RAIL if focused else CARD_EDGE
+    return (
+        rect(x, y, w, h, 10, "#1b2131", edge, 2.5 if focused else 1.2, op)
+        + text(x + 12, y + 22, name, 13, TEXT if focused else MUTED, 600, family=MONO, op=op)
+        + (text(x + w - 12, y + 22, "focused", 11, RAIL, 500, "end", MONO, op) if focused else "")
+    )
+
+
+def scene_apps(p, d):
+    """The same slide twice: Firefox focused, then mpv. The mpv rail wins only for mpv."""
+    a = fade(p, d)
+    out = [caption("One rail, per app", "a rail with app = \"mpv\" replaces the others while mpv has the focus", a)]
+    mpv = p >= 0.5
+    q = (p - (0.5 if mpv else 0.0)) / 0.5
+    land, end, lift = 0.18, 0.72, 0.86
+    s = ease((q - land) / (end - land))
+    y_from, y_to = 0.44, 0.14
+    fy = y_from + (y_to - y_from) * s
+    fx = RAIL_W / 2
+    travel = abs(fy - y_from)
+    touching = land - 0.06 < q < lift
+    steps = 0 if travel < 0.03 else 1 + int((travel - 0.03) / 0.04)
+    pad = Pad(70, 175, 400)
+    out.append(pad.draw({"left": 0.0 if mpv else (1.0 if touching else 0.0)}, a))
+    # The mpv rail: top half of the left edge, lit while mpv has the focus.
+    x0, y0 = pad.x, pad.y + pad.h * DEAD
+    mh = pad.h * (0.5 - DEAD)
+    on = 1.0 if mpv else 0.25
+    out.append(rect(x0, y0, pad.w * RAIL_W, mh, 6, GREEN, op=a * on * (0.25 + 0.35 * touching)))
+    out.append(rect(x0, y0, pad.w * RAIL_W, mh, 6, "none", GREEN, 2, a * on))
+    out.append(text(x0 + pad.w * RAIL_W + 12, y0 + 20, "mpv", 14, GREEN, 600, family=MONO, op=a * on))
+    if touching:
+        color = GREEN if mpv else RAIL
+        pts = [pad.at(fx, y_from + (fy - y_from) * k / 20) for k in range(21)]
+        out.append(polyline(pts, color, 6, a * 0.35 * clamp01(travel * 30)))
+        out.append(finger(*pad.at(fx, fy), a * clamp01((q - land + 0.06) * 12)))
+    out.append(badge(pad.x, pad.y + pad.h + 34,
+                     "mpv focused · mpv rail" if mpv else "firefox focused · rail for every app",
+                     GREEN if mpv else RAIL, a))
+    # The config that does it.
+    cx, cy = 530, 130
+    out.append(card(cx, cy, 320, 330, "config.toml", a))
+    for i, (line, col) in enumerate(APP_CFG):
+        out.append(text(cx + 20, cy + 70 + i * 26, line, 13, col, 400, family=MONO, op=a))
+    out.append(text(cx + 20, cy + 250, "focus asked of the compositor", 12, MUTED, 400, family=MONO, op=a))
+    out.append(text(cx + 20, cy + 270, "only when a finger lands here:", 12, MUTED, 400, family=MONO, op=a))
+    out.append(text(cx + 20, cy + 295, "Hyprland · Sway · niri", 13, GREEN, 500, family=MONO, op=a))
+    # The desktop: two windows, one focused, and what the slide did.
+    dx, dy = 890, 130
+    inner = (window(dx + 16, dy + 44, 140, 150, "firefox", not mpv, 1.0)
+             + window(dx + 174, dy + 44, 140, 150, "mpv", mpv, 1.0))
+    if mpv:
+        inner += osd(dx + 165, dy + 270, play, None, 1.0 if steps else 0.35,
+                     f"seek +{5 * steps} s" if steps else "0:42")
+    else:
+        inner += osd(dx + 165, dy + 270, speaker, min(100, 30 + 5 * steps), 1.0 if steps else 0.35)
+    out.append(desktop(dx, dy, 330, 330, inner, a))
+    # Debug log for both slides.
+    lines = []
+    for half, app in ((0, "firefox"), (1, "mpv")):
+        if half and not mpv:
+            break
+        qq = 1.0 if half < int(mpv) else q
+        if qq < land - 0.06:
+            continue
+        ms = 204310 + half * 4000
+        rail = "every app" if half == 0 else "mpv"
+        lines.append((f"[{ms:>7}ms] finger on left · focused app: {app} → rail for {rail}", AMBER))
+        n = 0 if qq < land else int(clamp01((qq - land) / (end - land)) * 30)
+        last = 0
+        for k in range(1, n + 1):
+            tr = abs((y_to - y_from) * ease(k / 30))
+            st = 1 + int((tr - 0.03) / 0.04) if tr >= 0.03 else 0
+            if st > last:
+                what = "runs `playerctl position 5+`" if half else "presses KEY_VOLUMEUP"
+                lines.append((f"[{ms + 12 * k:>7}ms] step up on left  → {what}", GREEN if half else RAIL))
+                last = st
+    out.append(log_panel(70, 520, 1150, 170, lines, a))
+    return "".join(out)
+
+
 FRAME_REAL = [("BTN_LEFT", "1"), ("SYN_REPORT", "")]
 FRAME_VIRTUAL = [
     ("ABS_MT_SLOT", "0", AMBER),
@@ -567,7 +660,7 @@ FRAME_VIRTUAL = [
 def scene_config(p, d):
     a = fade(p, d)
     out = [caption("Configure it in a page",
-                   "touchrail config · a local page, in English or French", a)]
+                   "touchrail config · rails for every app, or for one · English or French", a)]
     w = 860
     h = w * 900 / 1440
     x, y = (W - w) / 2, 112
@@ -641,7 +734,7 @@ def scene_frames(p, d):
 
 def scene_end(p, d):
     a = fade(p, d, 0.4, 0.02)
-    chips = ["KDE Plasma", "GNOME", "Hyprland", "Sway"]
+    chips = ["KDE Plasma", "GNOME", "Hyprland", "Sway", "niri"]
     out = [text(W / 2, H / 2 - 40, "touchrail", 80, TEXT, 700, "middle", op=a),
            text(W / 2, H / 2 + 10, "github.com/Haiko333/touchrail", 22, RAIL, 500, "middle", MONO, a)]
     widths = [len(c) * 10 + 36 for c in chips]
@@ -660,6 +753,7 @@ RENDER = {
     "slider": scene_slider,
     "pointer": scene_pointer,
     "gestures": scene_gestures,
+    "apps": scene_apps,
     "config": scene_config,
     "frames": scene_frames,
     "end": scene_end,

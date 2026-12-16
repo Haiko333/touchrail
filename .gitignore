@@ -2,3 +2,9 @@
 design-lab/
 .shots/
 .superpowers/
+
+# makepkg output in pkg/aur
+/pkg/aur/src/
+/pkg/aur/pkg/
+/pkg/aur/touchrail/
+/pkg/aur/*.pkg.tar.*
