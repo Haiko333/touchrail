@@ -679,7 +679,7 @@ function renderApps() {
     add = h("button", { class: "btn btn--ghost", type: "button", onclick: () => { adding = true; renderApps(); document.getElementById("app-name").focus(); } }, t.addApp);
   }
   const notes = view ? [h("p", { class: "hint" }, t.appHint(view)), state.env.appRails ? null : h("p", { class: "note" }, t.appUnsupported)] : [];
-  document.getElementById("apps").replaceChildren(h("div", { class: "apps-bar" }, pick, add), ...notes);
+  document.getElementById("apps").replaceChildren(h("div", { class: "apps-bar" }, pick, add), ...notes.filter(Boolean));
 }
 
 function render() { renderChrome(); renderStatus(); if (cfg) { renderApps(); renderDiagram(); renderDetect(); renderSide(); } }
