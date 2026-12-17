@@ -190,6 +190,10 @@ pub struct Gesture {
     phase: Phase,
     /// Lowercased app with the focus when the current touch landed.
     focused: Option<String>,
+    /// Rails and corners pass while the focused window is fullscreen.
+    pause_in_fullscreen: bool,
+    /// The focused window was fullscreen when the current touch landed.
+    fullscreen: bool,
     /// Rails and corners ignore fingers landing this long after a key (0: never).
     typing_ms: u64,
     /// When the last key was typed.
@@ -291,6 +295,8 @@ impl Gesture {
             threshold: cfg.threshold_percent,
             phase: Phase::Idle,
             focused: None,
+            pause_in_fullscreen: cfg.pause_in_fullscreen,
+            fullscreen: false,
             typing_ms: cfg.ignore_after_typing_ms,
             typed_at: None,
         }
@@ -329,19 +335,26 @@ impl Gesture {
             .or_else(|| find(None))
     }
 
-    /// A finger is landing on a rail meant for one app: the caller must say which app has
-    /// the focus, with [`Gesture::set_focused`], before passing the frame.
+    /// A finger is landing on a rail meant for one app, or on any rail or corner when
+    /// they pause in fullscreen: the caller must say which window has the focus, with
+    /// [`Gesture::set_focused`] and [`Gesture::set_fullscreen`], before passing the frame.
     pub fn wants_focus(&self, touches: &[Touch]) -> bool {
         let [t] = touches else { return false };
-        self.phase == Phase::Idle
-            && self
-                .zones
+        let on = |any_app: bool| {
+            self.zones
                 .iter()
-                .any(|z| z.app.is_some() && z.contains(t.x, t.y))
+                .any(|z| (any_app || z.app.is_some()) && z.contains(t.x, t.y))
+        };
+        let pausing = self.pause_in_fullscreen && (on(true) || self.corner_at(t.x, t.y).is_some());
+        matches!(self.phase, Phase::Idle | Phase::TapWait { .. }) && (on(false) || pausing)
     }
 
     pub fn set_focused(&mut self, app: Option<&str>) {
         self.focused = app.map(str::to_lowercase);
+    }
+
+    pub fn set_fullscreen(&mut self, fullscreen: bool) {
+        self.fullscreen = fullscreen;
     }
 
     /// The configured corner under (x, y). Corners are dead_corner_percent of each axis.
@@ -574,7 +587,8 @@ impl Gesture {
         let [t] = touches else {
             return Phase::Passthrough;
         };
-        if button || t.palm || self.typing(now_ms) {
+        let paused = self.pause_in_fullscreen && self.fullscreen;
+        if button || t.palm || paused || self.typing(now_ms) {
             return Phase::Passthrough;
         }
         let target = match (self.corner_at(t.x, t.y), self.zone_at(t.x, t.y)) {
@@ -1094,6 +1108,29 @@ cmd_down = "left"
         let mut g = rail("");
         g.frame(&[t(2.0, 50.0)], false, 0);
         assert_eq!(g.frame(&[t(10.0, 50.0)], false, 60).hidden, None);
+    }
+
+    #[test]
+    fn rails_and_corners_pass_while_a_window_is_fullscreen_when_asked() {
+        let cfg = format!(
+            "pause_in_fullscreen = true\n{CFG}[[corner]]\nposition = \"top-right\"\ncmd_tap = \"c\"\n"
+        );
+        let mut g = Gesture::new(&Config::parse(&cfg).unwrap());
+        assert!(g.wants_focus(&[t(2.0, 50.0)]), "any rail asks");
+        assert!(g.wants_focus(&[t(95.0, 5.0)]), "and any corner");
+        assert!(!g.wants_focus(&[t(50.0, 50.0)]), "the middle does not");
+        g.set_fullscreen(true);
+        assert_eq!(g.frame(&[t(2.0, 50.0)], false, 0).hidden, None);
+        assert_eq!(g.phase(), Phase::Passthrough);
+        g.frame(&[], false, 50);
+        g.set_fullscreen(false);
+        assert_eq!(g.frame(&[t(2.0, 50.0)], false, 100).hidden, Some(0));
+
+        // Without the setting, fullscreen changes nothing and is not even asked.
+        let mut g = gesture();
+        assert!(!g.wants_focus(&[t(2.0, 50.0)]));
+        g.set_fullscreen(true);
+        assert_eq!(g.frame(&[t(2.0, 50.0)], false, 0).hidden, Some(0));
     }
 
     fn double_tap_corner() -> Gesture {

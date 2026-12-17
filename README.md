@@ -256,6 +256,7 @@ in a corner, stays an ordinary touch. Physical clicks in the corners never chang
 | `device` | auto | `/dev/input/...` path, or part of the device name. Auto picks the built-in touchpad. |
 | `threshold_percent` | `3.0` | Travel along the edge before the rail takes over. Shorter moves and taps stay normal touches. |
 | `dead_corner_percent` | `10.0` | Rails do not start this close to either end of their edge, so corner clicks keep working. Also the size of `[[corner]]` areas. |
+| `pause_in_fullscreen` | `false` | While the focused window is fullscreen (a game, a video), rails and corners let every finger through. Hyprland and Sway only: niri does not tell. |
 | `ignore_after_typing_ms` | `500` | A finger landing on a rail or a corner this soon after a key goes to the pointer, where libinput's disable-while-typing handles it. Each key starts the delay again. `0` turns it off. Needs the [keyboard rule](#ignore-rails-while-typing). |
 
 ### Ignore rails while typing

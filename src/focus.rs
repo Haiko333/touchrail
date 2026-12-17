@@ -20,14 +20,30 @@ pub fn knows_focus(desktop: Desktop) -> bool {
     matches!(desktop, Desktop::Hyprland | Desktop::Sway | Desktop::Niri)
 }
 
-/// The focused window's class (Hyprland, XWayland) or app id (Wayland).
-pub fn focused_app(desktop: Desktop) -> Option<String> {
-    match desktop {
-        Desktop::Hyprland => hypr_active(&hyprland("j/activewindow")?),
-        Desktop::Sway => sway_focused(&sway_tree()?),
-        Desktop::Niri => niri_focused(&niri("\"FocusedWindow\"")?),
+/// Desktops that tell whether the focused window is fullscreen. niri does not say.
+pub fn knows_fullscreen(desktop: Desktop) -> bool {
+    matches!(desktop, Desktop::Hyprland | Desktop::Sway)
+}
+
+/// The focused window, as far as the desktop tells.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Focus {
+    /// Its class (Hyprland, XWayland) or app id (Wayland).
+    pub app: Option<String>,
+    pub fullscreen: bool,
+}
+
+pub fn focused(desktop: Desktop) -> Focus {
+    let focus = match desktop {
+        Desktop::Hyprland => hyprland("j/activewindow").map(|v| hypr_focus(&v)),
+        Desktop::Sway => sway_tree().map(|v| sway_focus(&v)),
+        Desktop::Niri => niri("\"FocusedWindow\"").map(|v| Focus {
+            app: niri_focused(&v),
+            fullscreen: false,
+        }),
         _ => None,
-    }
+    };
+    focus.unwrap_or_default()
 }
 
 /// Apps with a window open now: their names are exactly what `app` must say.
@@ -100,6 +116,20 @@ fn hypr_active(v: &Value) -> Option<String> {
     text(&v["class"])
 }
 
+/// `fullscreen` is a bit mask since Hyprland 0.42 (1 maximized, 2 fullscreen), a bool
+/// with `fullscreenMode` (0 fullscreen, 1 maximized) before.
+fn hypr_focus(v: &Value) -> Focus {
+    let fullscreen = match &v["fullscreen"] {
+        Value::Number(n) => n.as_u64().is_some_and(|m| m & 2 != 0),
+        Value::Bool(b) => *b && v["fullscreenMode"].as_u64() != Some(1),
+        _ => false,
+    };
+    Focus {
+        app: hypr_active(v),
+        fullscreen,
+    }
+}
+
 fn hypr_clients(v: &Value) -> Vec<String> {
     let clients = v.as_array().map(Vec::as_slice).unwrap_or_default();
     clients.iter().filter_map(|c| text(&c["class"])).collect()
@@ -115,11 +145,19 @@ fn sway_children(node: &Value) -> impl Iterator<Item = &Value> {
     list("nodes").iter().chain(list("floating_nodes"))
 }
 
-fn sway_focused(node: &Value) -> Option<String> {
+fn sway_focused_node(node: &Value) -> Option<&Value> {
     if node["focused"].as_bool() == Some(true) {
-        return sway_app(node);
+        return Some(node);
     }
-    sway_children(node).find_map(sway_focused)
+    sway_children(node).find_map(sway_focused_node)
+}
+
+/// `fullscreen_mode`: 0 none, 1 fullscreen on its output, 2 global fullscreen.
+fn sway_focus(tree: &Value) -> Focus {
+    sway_focused_node(tree).map_or_else(Focus::default, |node| Focus {
+        app: sway_app(node),
+        fullscreen: node["fullscreen_mode"].as_u64().is_some_and(|m| m > 0),
+    })
 }
 
 fn sway_apps(node: &Value) -> Vec<String> {
@@ -238,12 +276,38 @@ mod tests {
             ]}],
             "floating_nodes": [{"focused": false, "app_id": "pavucontrol"}]});
         assert_eq!(
-            sway_focused(&tree).as_deref(),
+            sway_focus(&tree).app.as_deref(),
             Some("Steam"),
             "XWayland: class"
         );
         assert_eq!(sway_apps(&tree), ["foot", "Steam", "pavucontrol"]);
-        assert_eq!(sway_focused(&json!({"focused": false, "nodes": []})), None);
+        assert_eq!(
+            sway_focus(&json!({"focused": false, "nodes": []})).app,
+            None
+        );
+    }
+
+    #[test]
+    fn tells_a_fullscreen_window_from_a_maximized_one() {
+        let hypr = |v: Value| hypr_focus(&v).fullscreen;
+        assert!(hypr(json!({"class": "mpv", "fullscreen": 2})));
+        assert!(!hypr(json!({"class": "mpv", "fullscreen": 1})), "maximized");
+        assert!(!hypr(json!({"class": "mpv", "fullscreen": 0})));
+        assert!(
+            hypr(json!({"fullscreen": true, "fullscreenMode": 0})),
+            "before 0.42"
+        );
+        assert!(!hypr(json!({"fullscreen": true, "fullscreenMode": 1})));
+        let tree = json!({"focused": false, "nodes": [
+            {"focused": true, "app_id": "mpv", "fullscreen_mode": 1, "nodes": []}]});
+        assert_eq!(
+            sway_focus(&tree),
+            Focus {
+                app: Some("mpv".into()),
+                fullscreen: true
+            }
+        );
+        assert_eq!(sway_focus(&json!({"focused": false})), Focus::default());
     }
 
     #[test]

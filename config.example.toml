@@ -16,6 +16,10 @@ threshold_percent = 3.0
 # so clicking in a corner and resting a palm there keep working.
 dead_corner_percent = 10.0
 
+# Let every finger through rails and corners while the focused window is fullscreen
+# (games, videos). Hyprland and Sway only.
+# pause_in_fullscreen = true
+
 # Fingers landing on a rail or corner this soon after a key (ms) go to the pointer.
 # Needs read access to the keyboards: see README, "Ignore rails while typing". 0: off.
 # ignore_after_typing_ms = 500

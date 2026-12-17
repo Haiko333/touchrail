@@ -76,6 +76,11 @@ impl Setup {
                 "touchrail: rails with `app` only work on Hyprland, Sway and niri: here they never apply"
             );
         }
+        if cfg.pause_in_fullscreen && !focus::knows_fullscreen(env.desktop) {
+            eprintln!(
+                "touchrail: pause_in_fullscreen only works on Hyprland and Sway: here rails stay on"
+            );
+        }
         for (what, e) in plan.describe(&cfg) {
             if let Exec::Unavailable(why) = e {
                 eprintln!("touchrail: {what} is unavailable: {why}");
@@ -381,7 +386,7 @@ impl Session {
         let now = self.ms(at);
         let before = self.engine.gesture.phase();
         let desktop = setup.desktop;
-        let r = self.engine.frame(now, || focus::focused_app(desktop));
+        let r = self.engine.frame(now, || focus::focused(desktop));
         self.apply(setup, actions, r, now)?;
         if self.debug {
             let touches = self.engine.touches();

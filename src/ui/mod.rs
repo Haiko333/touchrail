@@ -157,6 +157,7 @@ fn state(path: &Path, env: &Env) -> Value {
             "desktop": (env.desktop != crate::catalog::Desktop::Other).then(|| env.desktop.name()),
             "boundKeys": env.bound_media_keys(),
             "appRails": crate::focus::knows_focus(env.desktop),
+            "fullscreen": crate::focus::knows_fullscreen(env.desktop),
         },
         "daemon": {
             "running": matches!(crate::lock(), Ok(None)),

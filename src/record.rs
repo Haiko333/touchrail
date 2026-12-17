@@ -19,6 +19,7 @@ use crate::daemon::{effect_line, frame_line};
 use crate::device;
 use crate::engine::{Engine, Reaction};
 use crate::exec::Plan;
+use crate::focus::Focus;
 use crate::gesture::Effect;
 use crate::mirror::Fed;
 use evdev::InputEvent;
@@ -195,7 +196,7 @@ pub fn replay(cfg: &Config, plan: &Plan, rec: &Recording) -> Replayed {
             Fed::Frame => {
                 let before = engine.gesture.phase();
                 // A recording does not say which app had the focus.
-                let r = engine.frame(at, || None);
+                let r = engine.frame(at, Focus::default);
                 // Effects first, then the frame: the order `--debug` prints them in.
                 out.add(cfg, plan, at, r);
                 let touches = engine.touches();

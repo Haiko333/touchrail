@@ -207,6 +207,7 @@ const I18N = {
     legendRail: "Rail", legendFree: "Free edge", legendDead: "Dead corner",
     startAfter: "Start after", deadCorners: "Dead corners", typing: "Ignore after typing", off: "Off",
     noKeyboard: "No keyboard readable: see README, Ignore rails while typing.",
+    fullscreen: "In fullscreen", keepRails: "Keep rails", pauseRails: "Pause rails", fullscreenUnsupported: "Hyprland and Sway only.",
     edge: { left: "Left", right: "Right", top: "Top", bottom: "Bottom" },
     corner: { "top-left": "Top-left", "top-right": "Top-right", "bottom-left": "Bottom-left", "bottom-right": "Bottom-right" },
     edgeName: e => `${I18N.en.edge[e]} edge`, railName: e => `${I18N.en.edge[e]} rail`, cornerName: p => `${I18N.en.corner[p]} corner`,
@@ -253,6 +254,7 @@ const I18N = {
     legendRail: "Rail", legendFree: "Bord libre", legendDead: "Coin mort",
     startAfter: "Déclenchement après", deadCorners: "Coins morts", typing: "Ignorés après une frappe", off: "Désactivé",
     noKeyboard: "Aucun clavier lisible : voir le README, Ignore rails while typing.",
+    fullscreen: "En plein écran", keepRails: "Garder les rails", pauseRails: "Couper les rails", fullscreenUnsupported: "Hyprland et Sway seulement.",
     edge: { left: "gauche", right: "droit", top: "haut", bottom: "bas" },
     corner: { "top-left": "haut-gauche", "top-right": "haut-droit", "bottom-left": "bas-gauche", "bottom-right": "bas-droit" },
     edgeName: e => `Bord ${I18N.fr.edge[e]}`, railName: e => `Rail ${I18N.fr.edge[e]}`, cornerName: p => `Coin ${I18N.fr.corner[p]}`,
@@ -379,6 +381,7 @@ function changes() {
   if (a.threshold_percent !== b.threshold_percent) n++;
   if (a.dead_corner_percent !== b.dead_corner_percent) n++;
   if ((a.ignore_after_typing_ms ?? TYPING_MS) !== (b.ignore_after_typing_ms ?? TYPING_MS)) n++;
+  if (!!a.pause_in_fullscreen !== !!b.pause_in_fullscreen) n++;
   const max = Math.max(a.zone.length, b.zone.length);
   for (let i = 0; i < max; i++) if (JSON.stringify(a.zone[i]) !== JSON.stringify(b.zone[i])) n++;
   if (JSON.stringify(a.corner || []) !== JSON.stringify(b.corner || [])) n++;
@@ -644,7 +647,17 @@ function renderDetect() {
     h("div", {}, range("typing", T().typing, cfg.ignore_after_typing_ms ?? TYPING_MS, 0, 1500, 50, "ms", v => {
       if (v === TYPING_MS) delete cfg.ignore_after_typing_ms; else cfg.ignore_after_typing_ms = v;
       edited();
-    }), state.keyboards === 0 && (cfg.ignore_after_typing_ms ?? TYPING_MS) ? h("p", { class: "note" }, T().noKeyboard) : null));
+    }), state.keyboards === 0 && (cfg.ignore_after_typing_ms ?? TYPING_MS) ? h("p", { class: "note" }, T().noKeyboard) : null),
+    fullscreenField());
+}
+function fullscreenField() {
+  const t = T(), on = !!cfg.pause_in_fullscreen;
+  const seg = h("div", { class: "seg", role: "group", "aria-labelledby": "fullscreen-label" },
+    [false, true].map(v => h("button", { type: "button", "aria-pressed": on === v ? "true" : "false",
+      onclick: () => { if (v) cfg.pause_in_fullscreen = true; else delete cfg.pause_in_fullscreen; edited(); renderDetect(); } },
+      v ? t.pauseRails : t.keepRails)));
+  return h("div", { class: "field" }, h("span", { class: "lbl", id: "fullscreen-label" }, t.fullscreen), seg,
+    on && !state.env.fullscreen ? h("p", { class: "note" }, t.fullscreenUnsupported) : null);
 }
 
 function renderChrome() {

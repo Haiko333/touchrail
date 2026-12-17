@@ -3,6 +3,7 @@
 //! from the touchpad; `touchrail replay` and the tests feed it a recording.
 
 use crate::config::Config;
+use crate::focus::Focus;
 use crate::gesture::{self, Effect, Gesture, Output, Touch};
 use crate::mirror::{Fed, Mirror, State};
 use evdev::{InputEvent, KeyCode};
@@ -48,16 +49,19 @@ impl Engine {
         gesture::touches(self.mirror.real(), self.x, self.y)
     }
 
-    /// A frame of the real pad just ended (`feed` returned `Frame`). `focus` names the
-    /// focused app; it is asked only when a finger lands on a rail meant for one app.
-    pub fn frame(&mut self, now_ms: u64, focus: impl FnOnce() -> Option<String>) -> Reaction {
+    /// A frame of the real pad just ended (`feed` returned `Frame`). `focus` tells the
+    /// focused window; it is asked only when a finger lands where that matters (a rail
+    /// for one app, or any rail or corner when they pause in fullscreen).
+    pub fn frame(&mut self, now_ms: u64, focus: impl FnOnce() -> Focus) -> Reaction {
         let real = self.mirror.real();
         let button = [KeyCode::BTN_LEFT, KeyCode::BTN_RIGHT, KeyCode::BTN_MIDDLE]
             .iter()
             .any(|k| real.keys.get(&k.0) == Some(&1));
         let touches = self.touches();
         if self.gesture.wants_focus(&touches) {
-            self.gesture.set_focused(focus().as_deref());
+            let focus = focus();
+            self.gesture.set_focused(focus.app.as_deref());
+            self.gesture.set_fullscreen(focus.fullscreen);
         }
         let out = self.gesture.frame(&touches, button, now_ms);
         self.react(out)

@@ -116,6 +116,10 @@ pub struct Config {
     pub threshold_percent: f64,
     #[serde(default = "default_dead_corner")]
     pub dead_corner_percent: f64,
+    /// Rails and corners let every finger through while the focused window is
+    /// fullscreen (games, videos). Hyprland and Sway only.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pause_in_fullscreen: bool,
     /// Fingers landing on a rail or corner this soon after a key go to the pointer.
     /// Needs read access to the keyboards; 0 turns it off.
     #[serde(
@@ -221,6 +225,10 @@ impl Corner {
 
 fn is_slider(m: &Mode) -> bool {
     *m == Mode::Slider
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 fn is_zero(v: &f64) -> bool {
