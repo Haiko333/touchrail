@@ -464,6 +464,7 @@ pub fn frame_line(engine: &Engine, cfg: &Config, now: u64, touches: &[gesture::T
         Phase::Pending { .. } => " pending (hidden)",
         Phase::Active { .. } => " active (hidden)",
         Phase::Spent { .. } => " done (hidden)",
+        Phase::TapWait { .. } => " corner tapped, waiting for a second tap",
         Phase::Passthrough => " passthrough",
     };
     line
@@ -479,6 +480,7 @@ fn once_exec(plan: &Plan, effect: Effect) -> Option<&Exec> {
         Effect::SwipeIn { zone } => plan.zones[zone].swipe_in.as_ref(),
         Effect::CornerTap { corner } => plan.corners.get(corner)?.tap.as_ref(),
         Effect::CornerHold { corner } => plan.corners.get(corner)?.hold.as_ref(),
+        Effect::CornerDoubleTap { corner } => plan.corners.get(corner)?.double_tap.as_ref(),
     }
 }
 
@@ -496,6 +498,7 @@ pub fn effect_line(cfg: &Config, plan: &Plan, effect: Effect) -> String {
         Effect::SwipeIn { zone } => format!("swipe in from {}", edge(zone)),
         Effect::CornerTap { .. } => "corner tap".into(),
         Effect::CornerHold { .. } => "corner hold".into(),
+        Effect::CornerDoubleTap { .. } => "corner double tap".into(),
     };
     let runs = once_exec(plan, effect).map_or("nothing".into(), Exec::describe);
     format!("{what}: {runs}")

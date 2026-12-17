@@ -216,7 +216,7 @@ const I18N = {
     once: { mute: "Mute", mic_mute: "Mic mute", play_pause: "Play / pause", next_track: "Next track", previous_track: "Previous track",
       keyboard_backlight_toggle: "Keyboard backlight on / off", caps_lock: "Caps Lock", num_lock: "Num Lock", screenshot: "Screenshot", lock_screen: "Lock the screen" },
     command: "Command", customCommand: "Custom command…", notHere: " (not on this machine)",
-    gTap: "tap", gHold: "hold", gSwipe: "swipe in", cmdWord: "command",
+    gTap: "tap", gHold: "hold", gSwipe: "swipe in", gDouble: "double tap", cmdWord: "command",
     onceShort: { mute: "mute", mic_mute: "mic", play_pause: "play/pause", next_track: "next", previous_track: "previous",
       keyboard_backlight_toggle: "kbd light", caps_lock: "caps", num_lock: "num", screenshot: "screenshot", lock_screen: "lock" },
     slideToChange: "slide to change", swipeToTrigger: "swipe to trigger",
@@ -228,13 +228,13 @@ const I18N = {
     mode: "Mode", slider: "Slider", swipe: "Swipe",
     sliderHint: "One step every step distance, while the finger moves.", swipeHint: "One step once the finger travels the step distance.",
     width: "Width", step: "Step", trigger: "Trigger", accel: "Acceleration on fast slides", from: "From", to: "To",
-    tap: "Tap", hold: "Hold 0.6 s", swipeIn: "Swipe in", click: "Click (default)", nothing: "Nothing", nothingCorner: "Nothing (ordinary touch)",
+    tap: "Tap", hold: "Hold 0.6 s", doubleTap: "Double tap", swipeIn: "Swipe in", click: "Click (default)", nothing: "Nothing", nothingCorner: "Nothing (ordinary touch)",
     onMachine: "On this machine:", presses: "presses", runs: "runs", unavailable: "unavailable:",
     slideUp: "slide up", slideDown: "slide down", slideRight: "slide right", slideLeft: "slide left",
     remove: "Remove this rail", freeEdge: "Free edge", addRail: "Add a rail", chooseAction: "Choose an action…",
     clickpadNote: "On a clickpad, this is where you press to click. A rail here would take the finger you rest before clicking.",
     addHintH: "Sliding right runs “up”, sliding left runs “down”.", addHintV: "Sliding up runs “up”, sliding down runs “down”.",
-    cornerCrumb: "Corner", cornerHint: d => `A short tap, or a finger resting 0.6 s, in this corner. The corner is ${d}% of the width and height (dead corners).`,
+    cornerCrumb: "Corner", cornerHint: d => `A short tap, a finger resting 0.6 s, or two taps in a row in this corner. With a double tap, a single tap waits 0.25 s. The corner is ${d}% of the width and height (dead corners).`,
     cornerTooSmall: "Corners need dead corners of at least 3%.",
     noChanges: "No changes", changes: n => `${n} change${n > 1 ? "s" : ""} to apply`, applying: "Applying…", reset: "Reset", apply: "Apply",
     saved: "Saved, touchrail reloaded.", savedIdle: "Saved. touchrail is not running: start it to use the new config.",
@@ -262,7 +262,7 @@ const I18N = {
     once: { mute: "Couper le son", mic_mute: "Couper le micro", play_pause: "Lecture / pause", next_track: "Piste suivante", previous_track: "Piste précédente",
       keyboard_backlight_toggle: "Rétroéclairage clavier on / off", caps_lock: "Verr. Maj", num_lock: "Verr. Num", screenshot: "Capture d'écran", lock_screen: "Verrouiller l'écran" },
     command: "Commande", customCommand: "Commande personnalisée…", notHere: " (indisponible ici)",
-    gTap: "tap", gHold: "appui long", gSwipe: "swipe vers l'intérieur", cmdWord: "commande",
+    gTap: "tap", gHold: "appui long", gSwipe: "swipe vers l'intérieur", gDouble: "double tap", cmdWord: "commande",
     onceShort: { mute: "muet", mic_mute: "micro", play_pause: "lecture", next_track: "suivante", previous_track: "précédente",
       keyboard_backlight_toggle: "clavier", caps_lock: "maj", num_lock: "num", screenshot: "capture", lock_screen: "verrou" },
     gHoldShort: "appui", gSwipeShort: "swipe",
@@ -275,13 +275,13 @@ const I18N = {
     mode: "Mode", slider: "Curseur", swipe: "Swipe",
     sliderHint: "Un cran à chaque pas parcouru, tant que le doigt bouge.", swipeHint: "Un seul cran quand le doigt a parcouru le pas.",
     width: "Largeur", step: "Pas", trigger: "Déclenchement", accel: "Accélération sur les glissements rapides", from: "De", to: "À",
-    tap: "Tap", hold: "Appui 0,6 s", swipeIn: "Swipe vers l'intérieur", click: "Clic (par défaut)", nothing: "Rien", nothingCorner: "Rien (toucher normal)",
+    tap: "Tap", hold: "Appui 0,6 s", doubleTap: "Double tap", swipeIn: "Swipe vers l'intérieur", click: "Clic (par défaut)", nothing: "Rien", nothingCorner: "Rien (toucher normal)",
     onMachine: "Sur cette machine :", presses: "appuie sur", runs: "lance", unavailable: "indisponible :",
     slideUp: "glisser vers le haut", slideDown: "glisser vers le bas", slideRight: "glisser vers la droite", slideLeft: "glisser vers la gauche",
     remove: "Supprimer ce rail", freeEdge: "Bord libre", addRail: "Ajouter un rail", chooseAction: "Choisir une action…",
     clickpadNote: "Sur un clickpad, c'est ici que vous appuyez pour cliquer. Un rail ici prendrait le doigt que vous posez avant de cliquer.",
     addHintH: "Glisser vers la droite lance « haut », vers la gauche lance « bas ».", addHintV: "Glisser vers le haut lance « haut », vers le bas lance « bas ».",
-    cornerCrumb: "Coin", cornerHint: d => `Un tap bref, ou un doigt posé 0,6 s, dans ce coin. Le coin mesure ${d} % de la largeur et de la hauteur (coins morts).`,
+    cornerCrumb: "Coin", cornerHint: d => `Un tap bref, un doigt posé 0,6 s ou deux taps de suite dans ce coin. Avec un double tap, le tap simple attend 0,25 s. Le coin mesure ${d} % de la largeur et de la hauteur (coins morts).`,
     cornerTooSmall: "Les coins demandent des coins morts d'au moins 3 %.",
     noChanges: "Aucun changement", changes: n => `${n} modification${n > 1 ? "s" : ""} à appliquer`, applying: "Application…", reset: "Annuler", apply: "Appliquer",
     saved: "Enregistré, touchrail rechargé.", savedIdle: "Enregistré. touchrail est arrêté : lancez-le pour utiliser la nouvelle config.",
@@ -435,7 +435,7 @@ function target(kind, key, rect, extra, label) {
 // "tap: mute · hold: caps" for a corner, in the page's language.
 function cornerLine(c) {
   const t = T(), parts = [];
-  for (const [k, label] of [["tap", t.gTap], ["hold", t.gHoldShort ?? t.gHold]]) {
+  for (const [k, label] of [["tap", t.gTap], ["hold", t.gHoldShort ?? t.gHold], ["double_tap", t.gDouble]]) {
     const o = once(c, k);
     if (o) parts.push(label + (lang === "fr" ? " : " : ": ") + (o.kind === "action" ? t.onceShort[o.value] : t.cmdWord));
   }
@@ -587,16 +587,19 @@ function cornerPanel(pos) {
   if (!cfg.corner) cfg.corner = [];
   const c = cfg.corner.find(c => c.position === pos);
   const holder = c || { position: pos };
-  // The corner exists in the config while it has a tap or a hold action.
+  // The corner exists in the config while it has a tap, a hold or a double tap action.
   const sync = () => {
-    const has = once(holder, "tap") || once(holder, "hold");
+    const has = once(holder, "tap") || once(holder, "hold") || once(holder, "double_tap");
     const i = cfg.corner.findIndex(c => c.position === pos);
     if (has && i < 0) cfg.corner.push(holder);
     if (!has && i >= 0) cfg.corner.splice(i, 1);
     edited(); renderSide();
   };
-  const [tapSel, tapCmd] = onceSelect("corner-tap", holder, "tap", once(holder, "hold") ? t.click : t.nothingCorner, sync);
+  const [tapSel, tapCmd] = onceSelect("corner-tap", holder, "tap",
+    // A double tap makes the single tap wait, so it can no longer be replayed as a click.
+    once(holder, "double_tap") ? t.nothing : once(holder, "hold") ? t.click : t.nothingCorner, sync);
   const [holdSel, holdCmd] = onceSelect("corner-hold", holder, "hold", t.nothing, sync);
+  const [dblSel, dblCmd] = onceSelect("corner-double", holder, "double_tap", t.nothing, sync);
   const i = cfg.corner.findIndex(c => c.position === pos);
   const e = plan && i >= 0 ? plan.corners[i] : null;
   return h("div", { class: "panel" },
@@ -604,9 +607,10 @@ function cornerPanel(pos) {
     h("p", { class: "hint" }, t.cornerHint(cfg.dead_corner_percent)),
     h("div", { class: "gest" },
       h("span", {}, t.tap), tapSel, tapCmd,
-      h("span", {}, t.hold), holdSel, holdCmd),
+      h("span", {}, t.hold), holdSel, holdCmd,
+      h("span", {}, t.doubleTap), dblSel, dblCmd),
     cfg.dead_corner_percent < 3 ? h("p", { class: "note err" }, t.cornerTooSmall) : null,
-    e ? resolveLines([[t.gTap, e.tap], [t.gHold, e.hold]]) : null);
+    e ? resolveLines([[t.gTap, e.tap], [t.gHold, e.hold], [t.gDouble, e.double_tap]]) : null);
 }
 
 function renderSide() {

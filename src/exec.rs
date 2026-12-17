@@ -307,6 +307,7 @@ pub struct ZonePlan {
 pub struct CornerPlan {
     pub tap: Option<Exec>,
     pub hold: Option<Exec>,
+    pub double_tap: Option<Exec>,
 }
 
 /// What every gesture of the config does on this machine.
@@ -354,6 +355,7 @@ impl Plan {
             .map(|c| CornerPlan {
                 tap: c.tap().map(|o| once(env, &o)),
                 hold: c.hold().map(|o| once(env, &o)),
+                double_tap: c.double_tap().map(|o| once(env, &o)),
             })
             .collect();
         let is_action = |o: Option<Once>| matches!(o, Some(Once::Action(_)));
@@ -365,7 +367,7 @@ impl Plan {
         }) || cfg
             .corners
             .iter()
-            .any(|c| is_action(c.tap()) || is_action(c.hold()));
+            .any(|c| is_action(c.tap()) || is_action(c.hold()) || is_action(c.double_tap()));
         Plan {
             zones,
             corners,
@@ -395,7 +397,11 @@ impl Plan {
             }
         }
         for (i, (c, p)) in cfg.corners.iter().zip(&self.corners).enumerate() {
-            for (what, e) in [("tap", &p.tap), ("hold", &p.hold)] {
+            for (what, e) in [
+                ("tap", &p.tap),
+                ("hold", &p.hold),
+                ("double_tap", &p.double_tap),
+            ] {
                 if let Some(e) = e {
                     out.push((format!("corner[{i}] {:?} {what}", c.position), e));
                 }
@@ -625,7 +631,8 @@ mod tests {
             p.corners,
             vec![CornerPlan {
                 tap: Some(Exec::Keys(&[KeyCode::KEY_PLAYPAUSE])),
-                hold: None
+                hold: None,
+                double_tap: None
             }]
         );
         assert!(p.has_actions);

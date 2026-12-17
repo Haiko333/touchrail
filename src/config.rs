@@ -100,6 +100,11 @@ pub struct Corner {
     hold: Option<OnceAction>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cmd_hold: Option<String>,
+    /// Two taps in a row. A single tap then waits a moment, in case a second follows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    double_tap: Option<OnceAction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cmd_double_tap: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -205,6 +210,12 @@ impl Corner {
 
     pub fn hold(&self) -> Option<Once> {
         one_of("hold", self.hold, &self.cmd_hold).ok().flatten()
+    }
+
+    pub fn double_tap(&self) -> Option<Once> {
+        one_of("double_tap", self.double_tap, &self.cmd_double_tap)
+            .ok()
+            .flatten()
     }
 }
 
@@ -318,8 +329,12 @@ impl Config {
             let tap = one_of("tap", c.tap, &c.cmd_tap).map_err(|e| format!("corner[{i}]: {e}"))?;
             let hold =
                 one_of("hold", c.hold, &c.cmd_hold).map_err(|e| format!("corner[{i}]: {e}"))?;
-            if tap.is_none() && hold.is_none() {
-                return Err(format!("corner[{i}]: needs a tap or a hold action"));
+            let double = one_of("double_tap", c.double_tap, &c.cmd_double_tap)
+                .map_err(|e| format!("corner[{i}]: {e}"))?;
+            if tap.is_none() && hold.is_none() && double.is_none() {
+                return Err(format!(
+                    "corner[{i}]: needs a tap, a hold or a double_tap action"
+                ));
             }
         }
         Ok(())
@@ -447,6 +462,11 @@ mod tests {
             Some(Once::Action(OnceAction::CapsLock))
         );
         assert!(Config::parse("[[corner]]\nposition = \"top-left\"").is_err());
+        let double = "[[corner]]\nposition = \"top-left\"\ncmd_double_tap = \"x\"";
+        assert_eq!(
+            Config::parse(double).unwrap().corners[0].double_tap(),
+            Some(Once::Cmd("x".into()))
+        );
         assert!(Config::parse("[[corner]]\nposition = \"middle\"\ntap = \"mute\"").is_err());
     }
 

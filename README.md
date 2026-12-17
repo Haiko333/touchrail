@@ -238,11 +238,14 @@ rail. KDE and GNOME do not tell other programs, so there these rails never apply
 position = "top-left"   # top-left | top-right | bottom-left | bottom-right
 tap = "play_pause"      # or cmd_tap = "..."
 hold = "caps_lock"      # optional: the finger resting 0.6 s; or cmd_hold = "..."
+double_tap = "mute"     # optional: two taps in a row; or cmd_double_tap = "..."
 ```
 
-A short tap in a corner runs its `tap` action, a finger resting 0.6 s its `hold` action;
-a corner needs at least one of them. In a corner with only a hold action, a quick tap
-stays an ordinary click. Corners are `dead_corner_percent` of the
+A short tap in a corner runs its `tap` action, a finger resting 0.6 s its `hold` action,
+two taps in a row its `double_tap` action; a corner needs at least one of them. In a
+corner with only a hold action, a quick tap stays an ordinary click. In a corner with
+a double tap, a single tap waits 0.25 s for a second one before it runs `tap`, and is
+no longer a click. Corners are `dead_corner_percent` of the
 pad's width and height. A corner without an entry, and any touch that rests or moves
 in a corner, stays an ordinary touch. Physical clicks in the corners never change.
 

@@ -9,11 +9,14 @@
 //!                ├─ 2nd finger, click, palm, sideways or slow inward ──> Passthrough
 //!                └─ lifts quickly ──> Idle (tap action, or replayed as a tap)
 //! Pending (corner) ── lifts quickly ──> Idle (tap action, or replayed as a tap)
+//!                  ├─ lifts quickly, if it has a double tap ──> TapWait
 //!                  ├─ still for 600 ms, if it has a hold action ──> Spent (hold)
 //!                  └─ moves, rests, 2nd finger, click ──> Passthrough
 //! Active ── slider: every step_distance ──> up / down;  swipe: once ──> up / down
 //!        ├─ 2nd finger, click, palm ──> Passthrough
 //!        └─ lifts ──> Idle
+//! TapWait ── lands in the same corner within 250 ms ──> Spent (double tap)
+//!         └─ 250 ms pass, or a touch elsewhere ──> Idle (tap action, if any)
 //! Spent ── lifts ──> Idle;  2nd finger, click, palm ──> Passthrough
 //! Passthrough ── all fingers lifted ──> Idle
 //! ```
@@ -32,6 +35,8 @@ pub const HOLD_MS: u64 = 600;
 /// An inward swipe must cross this much of the pad, within SWIPE_IN_MS of landing.
 pub const SWIPE_IN_PERCENT: f64 = 20.0;
 pub const SWIPE_IN_MS: u64 = 250;
+/// Longest pause between the two taps of a double tap.
+pub const DOUBLE_TAP_MS: u64 = 250;
 /// Speed (percent of the pad per second) above which acceleration adds steps.
 const ACCEL_FROM: f64 = 50.0;
 /// Acceleration never multiplies the travel by more than 1 + 3 × acceleration.
@@ -82,6 +87,12 @@ pub enum Phase {
         slot: usize,
         id: i32,
     },
+    /// A corner with a double tap was tapped once: no finger on the pad, waiting until
+    /// `until` for the second tap.
+    TapWait {
+        corner: usize,
+        until: u64,
+    },
     Passthrough,
 }
 
@@ -125,6 +136,9 @@ pub enum Effect {
     CornerTap {
         corner: usize,
     },
+    CornerDoubleTap {
+        corner: usize,
+    },
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -165,6 +179,7 @@ struct CornerArea {
     position: Position,
     has_tap: bool,
     has_hold: bool,
+    has_double_tap: bool,
 }
 
 pub struct Gesture {
@@ -269,6 +284,7 @@ impl Gesture {
                     position: c.position,
                     has_tap: c.tap().is_some(),
                     has_hold: c.hold().is_some(),
+                    has_double_tap: c.double_tap().is_some(),
                 })
                 .collect(),
             corner_size: cfg.dead_corner_percent,
@@ -343,6 +359,7 @@ impl Gesture {
     /// When [`Gesture::tick`] must run if no event comes before: a still finger sends none.
     pub fn deadline(&self) -> Option<u64> {
         match self.phase {
+            Phase::TapWait { until, .. } => Some(until),
             Phase::Pending {
                 target: Target::Corner(c),
                 t0,
@@ -376,12 +393,26 @@ impl Gesture {
             Phase::Pending { slot, .. }
             | Phase::Active { slot, .. }
             | Phase::Spent { slot, .. } => Some(slot),
-            Phase::Idle | Phase::Passthrough => None,
+            Phase::Idle | Phase::Passthrough | Phase::TapWait { .. } => None,
         };
         out
     }
 
+    /// A single tap in a corner that also has a double tap, once no second tap came.
+    fn single_tap(&self, corner: usize, out: &mut Output) {
+        if self.corners[corner].has_tap {
+            out.effects.push(Effect::CornerTap { corner });
+        }
+    }
+
     fn expire(&mut self, now_ms: u64, out: &mut Output) {
+        if let Phase::TapWait { corner, until } = self.phase {
+            if now_ms >= until {
+                self.single_tap(corner, out);
+                self.phase = Phase::Idle;
+            }
+            return;
+        }
         let Phase::Pending {
             slot,
             id,
@@ -421,6 +452,21 @@ impl Gesture {
             Phase::Idle | Phase::Passthrough if touches.is_empty() => Phase::Idle,
             Phase::Passthrough => Phase::Passthrough,
             Phase::Idle => self.land(touches, button, now_ms, &mut out),
+            Phase::TapWait { .. } if touches.is_empty() => self.phase,
+            Phase::TapWait { corner, .. } => match touches {
+                [t] if !button && !t.palm && self.corner_at(t.x, t.y) == Some(corner) => {
+                    out.effects.push(Effect::CornerDoubleTap { corner });
+                    out.hidden = Some(t.slot);
+                    Phase::Spent {
+                        slot: t.slot,
+                        id: t.id,
+                    }
+                }
+                _ => {
+                    self.single_tap(corner, &mut out);
+                    self.land(touches, button, now_ms, &mut out)
+                }
+            },
             Phase::Pending {
                 slot,
                 id,
@@ -430,6 +476,15 @@ impl Gesture {
                 t0,
                 ..
             } => match self.own_touch(touches, slot, id, button) {
+                Err(Phase::Idle)
+                    if now_ms.saturating_sub(t0) <= TAP_MAX_MS
+                        && self.corners[corner].has_double_tap =>
+                {
+                    Phase::TapWait {
+                        corner,
+                        until: now_ms + DOUBLE_TAP_MS,
+                    }
+                }
                 Err(Phase::Idle) if now_ms.saturating_sub(t0) <= TAP_MAX_MS => {
                     // A corner with only a hold action still clicks on a quick tap.
                     out.effects.push(if self.corners[corner].has_tap {
@@ -1039,6 +1094,45 @@ cmd_down = "left"
         let mut g = rail("");
         g.frame(&[t(2.0, 50.0)], false, 0);
         assert_eq!(g.frame(&[t(10.0, 50.0)], false, 60).hidden, None);
+    }
+
+    fn double_tap_corner() -> Gesture {
+        let cfg = format!(
+            "{CFG}[[corner]]\nposition = \"top-right\"\ncmd_tap = \"one\"\ncmd_double_tap = \"two\"\n"
+        );
+        Gesture::new(&Config::parse(&cfg).unwrap())
+    }
+
+    #[test]
+    fn two_quick_taps_in_a_corner_run_its_double_tap_only() {
+        let mut g = double_tap_corner();
+        g.frame(&[t(95.0, 5.0)], false, 0);
+        let out = g.frame(&[], false, 80);
+        assert!(out.effects.is_empty(), "the single tap waits");
+        assert_eq!(g.deadline(), Some(80 + DOUBLE_TAP_MS));
+        let out = g.frame(&[t(96.0, 4.0)], false, 200);
+        assert_eq!(out.effects, vec![Effect::CornerDoubleTap { corner: 0 }]);
+        assert_eq!(out.hidden, Some(0), "the second finger stays hidden");
+        assert!(g.frame(&[], false, 260).effects.is_empty());
+        assert_eq!(g.phase(), Phase::Idle);
+    }
+
+    #[test]
+    fn a_lone_tap_in_a_double_tap_corner_runs_its_tap_after_the_wait() {
+        let mut g = double_tap_corner();
+        g.frame(&[t(95.0, 5.0)], false, 0);
+        g.frame(&[], false, 80);
+        assert!(g.tick(80 + DOUBLE_TAP_MS - 1).effects.is_empty());
+        let out = g.tick(80 + DOUBLE_TAP_MS);
+        assert_eq!(out.effects, vec![Effect::CornerTap { corner: 0 }]);
+        assert_eq!(g.phase(), Phase::Idle);
+
+        // A touch elsewhere ends the wait at once: the tap runs, the touch is handled.
+        g.frame(&[t(95.0, 5.0)], false, 1000);
+        g.frame(&[], false, 1080);
+        let out = g.frame(&[t(2.0, 50.0)], false, 1150);
+        assert_eq!(out.effects, vec![Effect::CornerTap { corner: 0 }]);
+        assert_eq!(out.hidden, Some(0), "the rail takes the new finger");
     }
 
     #[test]
