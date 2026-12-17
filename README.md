@@ -293,6 +293,11 @@ with what it does, and what every action will run on this machine. Click a rail,
 edge or a corner to change it, then **Apply**: touchrail validates the config, writes
 `config.toml` while keeping your comments, and reloads the daemon.
 
+While the daemon runs, your fingers appear on the drawing as you touch the pad: filled
+when a rail or a corner holds them, hollow when they go to the pointer. It is the
+quickest way to set `width_percent` and the rails' ends. The daemon sends them through
+a socket in `$XDG_RUNTIME_DIR` (yours only), and only while the page is open.
+
 The page only listens on 127.0.0.1, works through a secret link printed in the
 terminal, and stops a few seconds after you close it.
 

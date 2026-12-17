@@ -59,7 +59,10 @@ both drive it:
 6. `focus.rs` asks Hyprland/Sway/niri sockets which app has the focus, only when a finger
    lands on a rail with `app` (`Gesture::wants_focus`); the matching app's rail wins in
    `Gesture::zone_at`. It also lists open and installed (`.desktop`) apps for the page.
-7. `action.rs` runs shell commands (`sh -c`), one at a time per zone; steps arriving while
+7. `live.rs`: a Unix socket in `$XDG_RUNTIME_DIR` where the daemon writes the fingers
+   (JSON lines, ~30/s, only while a client listens, never blocking); `touchrail config`
+   follows it and serves the latest at `/api/live` for the page's live drawing.
+8. `action.rs` runs shell commands (`sh -c`), one at a time per zone; steps arriving while
    one runs are merged into a net count passed as `$TOUCHRAIL_STEPS`; 10 s timeout.
 
 `config.rs` parses/validates TOML; the default config is `config.example.toml`, embedded

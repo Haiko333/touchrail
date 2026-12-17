@@ -16,6 +16,8 @@ All notable changes to this project are documented here. The format follows
   focused window is fullscreen (Hyprland, Sway). Off by default.
 - Double tap in corners (`double_tap` / `cmd_double_tap`). Only corners that have one
   make their single tap wait 0.25 s.
+- `touchrail config` shows your fingers on the drawing as you touch the pad, and
+  which ones a rail holds, to set rails' width and ends by eye.
 - `seek` action: slide to move in the playing video or song, 5 s per step
   (`playerctl position`), on any desktop.
 

@@ -8,6 +8,7 @@ use crate::engine::{Engine, Reaction};
 use crate::exec::{self, Exec, Plan};
 use crate::focus;
 use crate::gesture::{self, Effect, Phase, Target};
+use crate::live::Live;
 use crate::mirror::Fed;
 use evdev::EventType;
 use evdev::raw_stream::RawDevice;
@@ -135,9 +136,18 @@ pub fn run(path: &Path, cfg: Config, debug: bool) -> Result<(), String> {
     actions.prepare(&setup.plan);
     let mut retry = RETRY_MIN;
     let mut last_error = String::new();
+    let mut live = Live::bind();
     loop {
         let result = match device::find(setup.cfg.device.as_deref()) {
-            Ok(Some(pad)) => serve(pad, path, &mut setup, &signals, &mut actions, debug),
+            Ok(Some(pad)) => serve(
+                pad,
+                path,
+                &mut setup,
+                &signals,
+                &mut actions,
+                &mut live,
+                debug,
+            ),
             Ok(None) => Err("no touchpad found (try `touchrail doctor`)".into()),
             Err(e) => Err(format!("cannot open the touchpad: {e}")),
         };
@@ -199,6 +209,7 @@ fn serve(
     setup: &mut Setup,
     signals: &SignalFd,
     actions: &mut Actions,
+    live: &mut Live,
     debug: bool,
 ) -> Result<Exit, String> {
     let name = format!("{} ({})", pad.name, pad.path.display());
@@ -235,11 +246,16 @@ fn serve(
             }
             None => PollTimeout::NONE,
         };
-        let (sig_ready, pad_ready, keys_ready) = {
+        let (sig_ready, pad_ready, keys_ready, live_ready) = {
             let mut fds = vec![
                 PollFd::new(signals.as_fd(), PollFlags::POLLIN),
                 PollFd::new(s.pad.dev.as_fd(), PollFlags::POLLIN),
             ];
+            let live_at = live.fd().map(|fd| {
+                fds.push(PollFd::new(fd, PollFlags::POLLIN));
+                fds.len() - 1
+            });
+            let keys_from = fds.len();
             fds.extend(
                 s.keyboards
                     .iter()
@@ -250,10 +266,14 @@ fn serve(
                 Err(e) => return Err(format!("poll: {e}")),
             }
             let ready = |fd: &PollFd| fd.revents().is_some_and(|r| !r.is_empty());
-            let keys: Vec<bool> = fds[2..].iter().map(ready).collect();
-            (ready(&fds[0]), ready(&fds[1]), keys)
+            let keys: Vec<bool> = fds[keys_from..].iter().map(ready).collect();
+            let live_ready = live_at.is_some_and(|i| ready(&fds[i]));
+            (ready(&fds[0]), ready(&fds[1]), keys, live_ready)
         };
         s.read_keyboards(&keys_ready);
+        if live_ready {
+            live.accept();
+        }
         if sig_ready {
             let sig = drain(signals);
             if sig.quit {
@@ -283,6 +303,7 @@ fn serve(
                 if let Err(Some(e)) = s.apply(setup, actions, r, now) {
                     return Err(s.fail(&name, e));
                 }
+                live.publish(&s.engine, now);
             }
             continue;
         }
@@ -311,6 +332,7 @@ fn serve(
                 Err(Some(e)) => return Err(s.fail(&name, e)),
             }
         }
+        live.publish(&s.engine, s.now());
     }
 }
 
