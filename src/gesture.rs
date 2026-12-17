@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! Idle ── one finger lands on a rail or an active corner ──> Pending (hidden)
-//!      └─ any other contact ─────────────────────────────> Passthrough
+//!      └─ any other contact, or a key typed just before ──> Passthrough
 //! Pending (rail) ── moves along the edge ≥ threshold ──> Active (first slider step)
 //!                ├─ fast inward move ≥ 20% within 250 ms ──> Spent (swipe_in)
 //!                ├─ still for 600 ms ──> Spent (hold)
@@ -175,6 +175,10 @@ pub struct Gesture {
     phase: Phase,
     /// Lowercased app with the focus when the current touch landed.
     focused: Option<String>,
+    /// Rails and corners ignore fingers landing this long after a key (0: never).
+    typing_ms: u64,
+    /// When the last key was typed.
+    typed_at: Option<u64>,
 }
 
 /// Touches of the real device, in percent of the axis ranges `(min, max)`.
@@ -271,7 +275,20 @@ impl Gesture {
             threshold: cfg.threshold_percent,
             phase: Phase::Idle,
             focused: None,
+            typing_ms: cfg.ignore_after_typing_ms,
+            typed_at: None,
         }
+    }
+
+    /// A key was typed: fingers landing soon after are palms or thumbs, and pass. Each key
+    /// starts the delay again, so the pauses between keys are covered while typing.
+    pub fn typed(&mut self, now_ms: u64) {
+        self.typed_at = Some(now_ms);
+    }
+
+    fn typing(&self, now_ms: u64) -> bool {
+        self.typed_at
+            .is_some_and(|at| self.typing_ms > 0 && now_ms.saturating_sub(at) < self.typing_ms)
     }
 
     pub fn phase(&self) -> Phase {
@@ -502,7 +519,7 @@ impl Gesture {
         let [t] = touches else {
             return Phase::Passthrough;
         };
-        if button || t.palm {
+        if button || t.palm || self.typing(now_ms) {
             return Phase::Passthrough;
         }
         let target = match (self.corner_at(t.x, t.y), self.zone_at(t.x, t.y)) {
@@ -666,6 +683,31 @@ cmd_down = "left"
             y,
             palm: false,
         }
+    }
+
+    #[test]
+    fn a_finger_landing_on_a_rail_while_typing_goes_to_the_pointer() {
+        let mut g = gesture();
+        g.typed(1000);
+        g.typed(1400);
+        // 450 ms after the last key: still typing, though 850 ms after the first.
+        assert_eq!(g.frame(&[t(2.0, 50.0)], false, 1850).hidden, None);
+        assert_eq!(g.phase(), Phase::Passthrough);
+        g.frame(&[], false, 1860);
+        let out = g.frame(&[t(2.0, 50.0)], false, 1900);
+        assert_eq!(
+            out.hidden,
+            Some(0),
+            "500 ms after the last key, rails work again"
+        );
+    }
+
+    #[test]
+    fn typing_is_ignored_when_the_delay_is_zero() {
+        let cfg = format!("ignore_after_typing_ms = 0\n{CFG}");
+        let mut g = Gesture::new(&Config::parse(&cfg).unwrap());
+        g.typed(1000);
+        assert_eq!(g.frame(&[t(2.0, 50.0)], false, 1001).hidden, Some(0));
     }
 
     fn steps(out: &Output) -> Vec<bool> {

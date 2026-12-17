@@ -38,6 +38,11 @@ impl Engine {
         self.mirror.feed(ev)
     }
 
+    /// A key was typed on a keyboard (see [`crate::device::is_typing`]).
+    pub fn typed(&mut self, now_ms: u64) {
+        self.gesture.typed(now_ms);
+    }
+
     /// Fingers on the real pad, in percent.
     pub fn touches(&self) -> Vec<Touch> {
         gesture::touches(self.mirror.real(), self.x, self.y)

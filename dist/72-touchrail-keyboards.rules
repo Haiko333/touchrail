@@ -1,0 +1,6 @@
+# touchrail, optional: let the person signed in at this seat read keyboards, so that
+# rails ignore fingers landing while they type (`ignore_after_typing_ms`).
+# This gives every program running as that person raw access to keystrokes, which
+# Wayland otherwise keeps from them. Install it only if you want this feature.
+# The number must stay below 73, where systemd turns the uaccess tag into an ACL.
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_KEYBOARD}=="1", TAG+="uaccess"

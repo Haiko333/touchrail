@@ -415,7 +415,7 @@ impl Keyboard {
             keys.insert(k);
         }
         let dev = VirtualDevice::builder()?
-            .name("touchrail media keys")
+            .name(crate::device::MEDIA_KEYS_NAME)
             .input_id(InputId::new(BusType::BUS_VIRTUAL, 0, 0, 1))
             .with_keys(&keys)?
             .build()?;

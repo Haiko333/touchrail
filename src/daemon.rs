@@ -9,6 +9,8 @@ use crate::exec::{self, Exec, Plan};
 use crate::focus;
 use crate::gesture::{self, Effect, Phase, Target};
 use crate::mirror::Fed;
+use evdev::EventType;
+use evdev::raw_stream::RawDevice;
 use evdev::uinput::VirtualDevice;
 use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
@@ -178,6 +180,8 @@ pub fn run(path: &Path, cfg: Config, debug: bool) -> Result<(), String> {
 
 struct Session {
     pad: Pad,
+    /// Read, never grabbed, to ignore rails while typing.
+    keyboards: Vec<RawDevice>,
     virt: VirtualDevice,
     engine: Engine,
     start: SystemTime,
@@ -206,6 +210,7 @@ fn serve(
     );
     let mut s = Session {
         engine: Engine::new(&setup.cfg, pad.slots, pad.key_codes(), pad.x, pad.y),
+        keyboards: open_keyboards(&setup.cfg),
         pad,
         virt,
         start: SystemTime::now(),
@@ -225,18 +230,25 @@ fn serve(
             }
             None => PollTimeout::NONE,
         };
-        let (sig_ready, pad_ready) = {
-            let mut fds = [
+        let (sig_ready, pad_ready, keys_ready) = {
+            let mut fds = vec![
                 PollFd::new(signals.as_fd(), PollFlags::POLLIN),
                 PollFd::new(s.pad.dev.as_fd(), PollFlags::POLLIN),
             ];
+            fds.extend(
+                s.keyboards
+                    .iter()
+                    .map(|k| PollFd::new(k.as_fd(), PollFlags::POLLIN)),
+            );
             match poll(&mut fds, timeout) {
                 Ok(_) | Err(Errno::EINTR) => {}
                 Err(e) => return Err(format!("poll: {e}")),
             }
             let ready = |fd: &PollFd| fd.revents().is_some_and(|r| !r.is_empty());
-            (ready(&fds[0]), ready(&fds[1]))
+            let keys: Vec<bool> = fds[2..].iter().map(ready).collect();
+            (ready(&fds[0]), ready(&fds[1]), keys)
         };
+        s.read_keyboards(&keys_ready);
         if sig_ready {
             let sig = drain(signals);
             if sig.quit {
@@ -251,6 +263,8 @@ fn serve(
                         return Ok(Exit::Reconnect);
                     }
                     Reload::Done => {
+                        // Also picks up keyboards plugged in since.
+                        s.keyboards = open_keyboards(&setup.cfg);
                         let evs = s.engine.reconfigure(&setup.cfg);
                         s.emit(&evs).map_err(|e| s.fail(&name, e))?;
                     }
@@ -322,18 +336,49 @@ impl Session {
 
     /// Milliseconds since the session started, on the clock the events use.
     fn now(&self) -> u64 {
-        SystemTime::now()
-            .duration_since(self.start)
+        self.ms(SystemTime::now())
+    }
+
+    fn ms(&self, at: SystemTime) -> u64 {
+        at.duration_since(self.start)
             .unwrap_or_default()
             .as_millis() as u64
     }
 
+    /// Note the keys typed on the keyboards that have events; drop the ones unplugged.
+    fn read_keyboards(&mut self, ready: &[bool]) {
+        let mut gone = Vec::new();
+        for (i, kb) in self.keyboards.iter_mut().enumerate() {
+            if !ready.get(i).copied().unwrap_or(false) {
+                continue;
+            }
+            let Ok(events) = kb.fetch_events() else {
+                gone.push(i);
+                continue;
+            };
+            let typed = events
+                .filter(|ev| {
+                    ev.event_type() == EventType::KEY
+                        && ev.value() != 0
+                        && device::is_typing(ev.code())
+                })
+                .last();
+            if let Some(ev) = typed {
+                let at = ev
+                    .timestamp()
+                    .duration_since(self.start)
+                    .unwrap_or_default();
+                self.engine.typed(at.as_millis() as u64);
+            }
+        }
+        for i in gone.into_iter().rev() {
+            self.keyboards.remove(i);
+        }
+    }
+
     fn frame(&mut self, setup: &Setup, actions: &mut Actions, at: SystemTime) -> Step {
         // Event time, not processing time: frames read in one batch keep their spacing.
-        let now = at
-            .duration_since(self.start)
-            .unwrap_or_default()
-            .as_millis() as u64;
+        let now = self.ms(at);
         let before = self.engine.gesture.phase();
         let desktop = setup.desktop;
         let r = self.engine.frame(now, || focus::focused_app(desktop));
@@ -377,6 +422,23 @@ impl Session {
         let _ = self.emit(&evs);
         let _ = self.pad.dev.ungrab();
     }
+}
+
+/// The keyboards to watch, when the config ignores rails while typing.
+// shortcut: keyboards plugged in later count from the next reload or reconnection;
+// watch udev for new ones if that turns out to matter.
+fn open_keyboards(cfg: &Config) -> Vec<RawDevice> {
+    if cfg.ignore_after_typing_ms == 0 {
+        return Vec::new();
+    }
+    let keyboards = device::keyboards();
+    if keyboards.is_empty() {
+        eprintln!(
+            "touchrail: no keyboard is readable, so rails also take fingers while typing \
+             (see `touchrail doctor`)"
+        );
+    }
+    keyboards
 }
 
 /// One `--debug` line: each finger, its zone and the gesture's phase.

@@ -163,6 +163,8 @@ fn state(path: &Path, env: &Env) -> Value {
             "service": crate::doctor::systemctl("is-active"),
         },
         "touchpad": pad,
+        // Readable keyboards: none means rails cannot be ignored while typing.
+        "keyboards": crate::device::keyboards().len(),
     })
 }
 

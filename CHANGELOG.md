@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Rails and corners ignore fingers that land while you type
+  (`ignore_after_typing_ms`, 500 ms after each key by default), so a palm no longer
+  changes the volume. Needs read access to the keyboards, through the optional
+  `dist/72-touchrail-keyboards.rules`; `touchrail doctor` tells whether it is on.
+
 ## [0.5.0] - 2026-12-16
 
 ### Added

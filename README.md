@@ -135,7 +135,7 @@ need to log out.
 **Alternative: the `input` group.** Run `sudo usermod -aG input "$USER"`, then log out
 and back in. You still need `/dev/uinput` access, so keep the rule's uinput line.
 Be aware that the group also lets every program you run read every keyboard,
-passwords included.
+passwords included. (It also turns on [ignoring rails while typing](#ignore-rails-while-typing).)
 
 **Security note.** Write access to `/dev/uinput` lets your programs create virtual
 input devices. Those devices can type into your own session. The rule gives that
@@ -253,6 +253,30 @@ in a corner, stays an ordinary touch. Physical clicks in the corners never chang
 | `device` | auto | `/dev/input/...` path, or part of the device name. Auto picks the built-in touchpad. |
 | `threshold_percent` | `3.0` | Travel along the edge before the rail takes over. Shorter moves and taps stay normal touches. |
 | `dead_corner_percent` | `10.0` | Rails do not start this close to either end of their edge, so corner clicks keep working. Also the size of `[[corner]]` areas. |
+| `ignore_after_typing_ms` | `500` | A finger landing on a rail or a corner this soon after a key goes to the pointer, where libinput's disable-while-typing handles it. Each key starts the delay again. `0` turns it off. Needs the [keyboard rule](#ignore-rails-while-typing). |
+
+### Ignore rails while typing
+
+A palm or thumb that lands on a rail while you type should not change the volume.
+touchrail notices typing (letters, digits, space, enter, the keypad; not modifiers,
+function or media keys) and, for `ignore_after_typing_ms` after each key, hands any
+finger landing on a rail or corner to the pointer. libinput then ignores it as it does
+any touch while typing.
+
+To see keys, touchrail must read your keyboards. It only reads them, never grabs them,
+and only keeps the time of the last key. The [touchpad rule](#permissions) does not
+give that access on purpose, so this needs a second, optional rule:
+
+```sh
+sudo install -Dm644 dist/72-touchrail-keyboards.rules /etc/udev/rules.d/
+sudo udevadm trigger --subsystem-match=input
+systemctl --user restart touchrail
+```
+
+(The Arch package puts the rule in `/usr/share/touchrail/`; release archives have it
+next to the binary.) Like the `input` group, this lets every program you run read
+every keyboard, passwords included. Without it, or with `ignore_after_typing_ms = 0`,
+touchrail works as before. `touchrail doctor` says which case you are in.
 
 ### Edit it in a page
 
@@ -478,9 +502,10 @@ Start with `touchrail doctor`; it names what is missing.
 - **libinput's device group differs** between the copy and the real pad, because the
   `evdev` crate cannot copy the `phys` path yet. Only tablet pairing uses device groups.
 - **Palm while typing.** libinput's disable-while-typing works on the copy, but it
-  never sees the touch a rail holds back. A palm that lands on a rail and travels
-  along it can still trigger a step. Palm reports from the firmware, the threshold and
-  the dead corners keep this rare.
+  never sees the touch a rail holds back. touchrail does the same for rails when it
+  can read the keyboards ([optional rule](#ignore-rails-while-typing)). Without that
+  rule, a palm that lands on a rail while typing and travels along it can trigger a
+  step.
 - **A long press on a rail is not a click.** A touch that rests on a rail for more than
   180 ms and lifts without moving is held back like a slide that never started. At
   0.6 s it runs the rail's `hold` action, if the rail has one; otherwise it does
