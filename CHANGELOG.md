@@ -12,6 +12,8 @@ All notable changes to this project are documented here. The format follows
   (`ignore_after_typing_ms`, 500 ms after each key by default), so a palm no longer
   changes the volume. Needs read access to the keyboards, through the optional
   `dist/72-touchrail-keyboards.rules`; `touchrail doctor` tells whether it is on.
+- `seek` action: slide to move in the playing video or song, 5 s per step
+  (`playerctl position`), on any desktop.
 
 ## [0.5.0] - 2026-12-16
 

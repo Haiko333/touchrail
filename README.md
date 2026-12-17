@@ -300,6 +300,7 @@ terminal, and stops a few seconds after you close it.
 | `brightness` | rail | Brightness Up / Down | `brightnessctl` |
 | `keyboard_backlight` | rail | Keyboard Backlight Up / Down | `brightnessctl -d *kbd_backlight*` |
 | `track` | rail | Next / Previous Song | `playerctl` |
+| `seek` | rail | none: always the command | `playerctl position`, 5 s per step, forward up or right |
 | `workspace` | rail | see below | see below |
 | `mute`, `mic_mute` | tap, hold, swipe in, corner | Mute, Mic Mute | `wpctl` |
 | `play_pause`, `next_track`, `previous_track` | tap, hold, swipe in, corner | Play, Next, Previous | `playerctl` |
@@ -363,6 +364,14 @@ tap = "play_pause"
 # Mute with a tap on the volume rail, the microphone with a hold.
 tap = "mute"
 hold = "mic_mute"
+
+# Seek in the playing video or song along the bottom edge, 5 s per step. Keep it
+# narrow on a clickpad: the bottom edge is where you press to click.
+[[zone]]
+edge = "bottom"
+width_percent = 4.0
+step_distance_percent = 4.0
+action = "seek"
 
 # Volume on the upper half of the left edge, microphone on the lower half.
 [[zone]]

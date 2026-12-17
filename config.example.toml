@@ -26,6 +26,7 @@ dead_corner_percent = 10.0
 #                         Sway, niri); it then replaces the rail for every app there
 #   action                what sliding does, built in and working on any desktop:
 #                         "volume" | "brightness" | "keyboard_backlight" | "track"
+#                         | "seek" (5 s per step in the playing track or video)
 #                         | "workspace" (Hyprland, Sway, niri, KDE, GNOME)
 #   cmd_up / cmd_down     or your own commands instead of action (up on left/right
 #                         edges, right on top/bottom edges)

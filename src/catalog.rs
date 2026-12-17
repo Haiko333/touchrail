@@ -82,6 +82,8 @@ pub enum PairAction {
     Brightness,
     KeyboardBacklight,
     Track,
+    /// Move in the playing track or video, 5 s per step (MPRIS, through playerctl).
+    Seek,
     Workspace,
 }
 
@@ -102,11 +104,12 @@ pub enum OnceAction {
 }
 
 impl PairAction {
-    pub const ALL: [PairAction; 5] = [
+    pub const ALL: [PairAction; 6] = [
         PairAction::Volume,
         PairAction::Brightness,
         PairAction::KeyboardBacklight,
         PairAction::Track,
+        PairAction::Seek,
         PairAction::Workspace,
     ];
 }
@@ -125,6 +128,7 @@ impl PairAction {
             PairAction::Brightness => "brightness",
             PairAction::KeyboardBacklight => "keyboard_backlight",
             PairAction::Track => "track",
+            PairAction::Seek => "seek",
             PairAction::Workspace => "workspace",
         }
     }
@@ -174,6 +178,13 @@ impl PairAction {
                 key!("XF86AudioPrev", KEY_PREVIOUSSONG),
                 run("playerctl next", "playerctl"),
                 run("playerctl previous", "playerctl"),
+            ),
+            // No media key seeks in every player: always the command.
+            PairAction::Seek => (
+                None,
+                None,
+                run("playerctl position $((5 * TOUCHRAIL_STEPS))+", "playerctl"),
+                run("playerctl position $((5 * TOUCHRAIL_STEPS))-", "playerctl"),
             ),
             PairAction::Workspace => match desktop {
                 // Lua configs (Hyprland 0.5x) take Lua after `dispatch`; others the
@@ -339,6 +350,16 @@ mod tests {
         for a in OnceAction::ALL {
             let w = a.way();
             assert!(w.key.is_some() || w.fallback.is_some(), "{a:?}");
+        }
+    }
+
+    #[test]
+    fn seek_moves_forward_up_and_back_down_on_every_desktop() {
+        for d in Desktop::ALL {
+            let (fwd, back) = PairAction::Seek.ways(d);
+            assert_eq!(fwd.key, None);
+            assert!(fwd.fallback.unwrap().cmd.ends_with(")+"));
+            assert!(back.fallback.unwrap().cmd.ends_with(")-"));
         }
     }
 
