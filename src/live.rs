@@ -31,6 +31,9 @@ pub struct Live {
     last: Option<u64>,
     /// The last message had no finger: the page has already cleared the pad.
     was_empty: bool,
+    /// A move came too soon to be sent: send it when the time comes, even if the
+    /// finger then stops (a still finger sends no event to wake us).
+    behind: bool,
 }
 
 impl Live {
@@ -41,10 +44,16 @@ impl Live {
             if fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_socket()) {
                 let _ = fs::remove_file(&p);
             }
-            let l = UnixListener::bind(&p)
+            // Born private (XDG_RUNTIME_DIR should already be): no moment where another
+            // user could connect. Nothing else runs yet, so the process-wide umask is ours.
+            // SAFETY: umask only swaps the process's file mode mask.
+            let old = unsafe { nix::libc::umask(0o177) };
+            let bound = UnixListener::bind(&p);
+            // SAFETY: as above, restoring the previous mask.
+            unsafe { nix::libc::umask(old) };
+            let l = bound
                 .inspect_err(|e| eprintln!("touchrail: no live view ({}: {e})", p.display()))
                 .ok()?;
-            // XDG_RUNTIME_DIR is already private; this keeps the socket so if it is not.
             fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).ok()?;
             l.set_nonblocking(true).ok()?;
             Some(l)
@@ -54,7 +63,14 @@ impl Live {
             clients: Vec::new(),
             last: None,
             was_empty: true,
+            behind: false,
         }
+    }
+
+    /// When to call [`Live::publish`] again, if no event comes before.
+    pub fn deadline(&self) -> Option<u64> {
+        let last = self.last?;
+        (self.behind && !self.clients.is_empty()).then_some(last + EVERY_MS)
     }
 
     pub fn fd(&self) -> Option<BorrowedFd<'_>> {
@@ -79,7 +95,11 @@ impl Live {
         let empty = touches.is_empty();
         let due = self.last.is_none_or(|t| now_ms >= t + EVERY_MS);
         // The lift is sent at once, so a finger never stays drawn on the page.
-        if (empty && self.was_empty) || (!empty && !due) {
+        if empty && self.was_empty {
+            return;
+        }
+        if !empty && !due {
+            self.behind = true;
             return;
         }
         let held = match engine.gesture.phase() {
@@ -102,6 +122,18 @@ impl Live {
             .retain_mut(|c| c.write_all(line.as_bytes()).is_ok());
         self.last = Some(now_ms);
         self.was_empty = empty;
+        self.behind = false;
+    }
+}
+
+impl Drop for Live {
+    /// Leave no socket behind once the daemon stops.
+    fn drop(&mut self) {
+        if self.listener.is_some()
+            && let Some(p) = path()
+        {
+            let _ = fs::remove_file(p);
+        }
     }
 }
 
@@ -165,6 +197,7 @@ mod tests {
             clients: vec![daemon],
             last: None,
             was_empty: true,
+            behind: false,
         };
         let mut page = BufReader::new(page);
 
@@ -179,8 +212,16 @@ mod tests {
         frame(&mut engine, &[abs(Abs::ABS_MT_POSITION_Y.0, 480)], 10);
         live.publish(&engine, 10);
         assert!(read(&mut page).is_none());
-        frame(&mut engine, &[abs(Abs::ABS_MT_TRACKING_ID.0, -1)], 20);
-        live.publish(&engine, 20);
+        assert_eq!(
+            live.deadline(),
+            Some(33),
+            "the skipped move is sent when due"
+        );
+        live.publish(&engine, 33);
+        assert_eq!(read(&mut page).unwrap()["fingers"][0]["y"], 48.0);
+        assert_eq!(live.deadline(), None);
+        frame(&mut engine, &[abs(Abs::ABS_MT_TRACKING_ID.0, -1)], 40);
+        live.publish(&engine, 40);
         assert_eq!(read(&mut page).unwrap()["fingers"], serde_json::json!([]));
         live.publish(&engine, 100);
         assert!(read(&mut page).is_none(), "an empty pad is said once");

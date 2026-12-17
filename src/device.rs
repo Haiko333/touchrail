@@ -208,7 +208,15 @@ pub fn is_typing(code: u16) -> bool {
     ]
     .contains(&k);
     let main = (KeyCode::KEY_ESC.0..=KeyCode::KEY_SPACE.0).contains(&code);
-    let keypad = (KeyCode::KEY_KP7.0..=KeyCode::KEY_KPDOT.0).contains(&code);
+    let keypad = (KeyCode::KEY_KP7.0..=KeyCode::KEY_KPDOT.0).contains(&code)
+        || [
+            KeyCode::KEY_KPENTER,
+            KeyCode::KEY_KPSLASH,
+            KeyCode::KEY_KPEQUAL,
+            // The `<>` key of ISO keyboards.
+            KeyCode::KEY_102ND,
+        ]
+        .contains(&k);
     (main || keypad) && !modifier && k != KeyCode::KEY_ESC
 }
 

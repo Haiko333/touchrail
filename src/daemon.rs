@@ -24,6 +24,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 const RETRY_MIN: Duration = Duration::from_millis(500);
 const RETRY_MAX: Duration = Duration::from_secs(5);
+const KEYBOARD_RESCAN: Duration = Duration::from_secs(10);
 
 enum Exit {
     /// SIGTERM or SIGINT: quit.
@@ -197,6 +198,9 @@ struct Session {
     pad: Pad,
     /// Read, never grabbed, to ignore rails while typing.
     keyboards: Vec<RawDevice>,
+    /// How many keyboards were found; fewer now means one went away (asleep, unplugged).
+    keyboards_found: usize,
+    keyboards_scanned: Instant,
     virt: VirtualDevice,
     engine: Engine,
     start: SystemTime,
@@ -226,12 +230,15 @@ fn serve(
     );
     let mut s = Session {
         engine: Engine::new(&setup.cfg, pad.slots, pad.key_codes(), pad.x, pad.y),
-        keyboards: open_keyboards(&setup.cfg),
+        keyboards: Vec::new(),
+        keyboards_found: 0,
+        keyboards_scanned: Instant::now(),
         pad,
         virt,
         start: SystemTime::now(),
         debug,
     };
+    s.open_keyboards(&setup.cfg);
     if let Err(Some(e)) = s.resync() {
         return Err(s.fail(&name, e));
     }
@@ -239,7 +246,11 @@ fn serve(
     loop {
         actions.pump(&setup.plan);
         // A still finger sends no events: wake up for the gesture's next timeout.
-        let timeout = match s.engine.gesture.deadline() {
+        let next = [s.engine.gesture.deadline(), live.deadline()]
+            .into_iter()
+            .flatten()
+            .min();
+        let timeout = match next {
             Some(at) => {
                 let left = at.saturating_sub(s.now());
                 PollTimeout::try_from(Duration::from_millis(left)).unwrap_or(PollTimeout::MAX)
@@ -271,6 +282,7 @@ fn serve(
             (ready(&fds[0]), ready(&fds[1]), keys, live_ready)
         };
         s.read_keyboards(&keys_ready);
+        s.rescan_keyboards();
         if live_ready {
             live.accept();
         }
@@ -289,7 +301,7 @@ fn serve(
                     }
                     Reload::Done => {
                         // Also picks up keyboards plugged in since.
-                        s.keyboards = open_keyboards(&setup.cfg);
+                        s.open_keyboards(&setup.cfg);
                         let evs = s.engine.reconfigure(&setup.cfg);
                         s.emit(&evs).map_err(|e| s.fail(&name, e))?;
                     }
@@ -303,8 +315,8 @@ fn serve(
                 if let Err(Some(e)) = s.apply(setup, actions, r, now) {
                     return Err(s.fail(&name, e));
                 }
-                live.publish(&s.engine, now);
             }
+            live.publish(&s.engine, now);
             continue;
         }
         let fetched = s.pad.dev.fetch_events().map(|evs| evs.collect::<Vec<_>>());
@@ -372,6 +384,36 @@ impl Session {
             .as_millis() as u64
     }
 
+    /// The keyboards to watch, when the config ignores rails while typing.
+    // shortcut: a keyboard plugged in for the first time counts from the next reload or
+    // reconnection; watch udev for new devices if that turns out to matter.
+    fn open_keyboards(&mut self, cfg: &Config) {
+        self.keyboards = if cfg.ignore_after_typing_ms == 0 {
+            Vec::new()
+        } else {
+            device::keyboards()
+        };
+        if cfg.ignore_after_typing_ms > 0 && self.keyboards.is_empty() {
+            eprintln!(
+                "touchrail: no keyboard is readable, so rails also take fingers while typing \
+                 (see `touchrail doctor`)"
+            );
+        }
+        self.keyboards_found = self.keyboards.len();
+        self.keyboards_scanned = Instant::now();
+    }
+
+    /// A keyboard that went away (Bluetooth asleep, dock unplugged) comes back on a new
+    /// device node: look again, at most every KEYBOARD_RESCAN, until all are back.
+    fn rescan_keyboards(&mut self) {
+        if self.keyboards.len() < self.keyboards_found
+            && self.keyboards_scanned.elapsed() >= KEYBOARD_RESCAN
+        {
+            self.keyboards = device::keyboards();
+            self.keyboards_scanned = Instant::now();
+        }
+    }
+
     /// Note the keys typed on the keyboards that have events; drop the ones unplugged.
     fn read_keyboards(&mut self, ready: &[bool]) {
         let mut gone = Vec::new();
@@ -379,9 +421,14 @@ impl Session {
             if !ready.get(i).copied().unwrap_or(false) {
                 continue;
             }
-            let Ok(events) = kb.fetch_events() else {
-                gone.push(i);
-                continue;
+            let events = match kb.fetch_events() {
+                Ok(events) => events,
+                Err(e) if e.raw_os_error() == Some(Errno::ENODEV as i32) => {
+                    gone.push(i);
+                    continue;
+                }
+                // Anything else is passing: read it again next time.
+                Err(_) => continue,
             };
             let typed = events
                 .filter(|ev| {
@@ -449,23 +496,6 @@ impl Session {
         let _ = self.emit(&evs);
         let _ = self.pad.dev.ungrab();
     }
-}
-
-/// The keyboards to watch, when the config ignores rails while typing.
-// shortcut: keyboards plugged in later count from the next reload or reconnection;
-// watch udev for new ones if that turns out to matter.
-fn open_keyboards(cfg: &Config) -> Vec<RawDevice> {
-    if cfg.ignore_after_typing_ms == 0 {
-        return Vec::new();
-    }
-    let keyboards = device::keyboards();
-    if keyboards.is_empty() {
-        eprintln!(
-            "touchrail: no keyboard is readable, so rails also take fingers while typing \
-             (see `touchrail doctor`)"
-        );
-    }
-    keyboards
 }
 
 /// One `--debug` line: each finger, its zone and the gesture's phase.

@@ -15,8 +15,10 @@
 //! Active ── slider: every step_distance ──> up / down;  swipe: once ──> up / down
 //!        ├─ 2nd finger, click, palm ──> Passthrough
 //!        └─ lifts ──> Idle
-//! TapWait ── lands in the same corner within 250 ms ──> Spent (double tap)
+//! TapWait ── lands in the same corner within 250 ms ──> Pending (second tap)
 //!         └─ 250 ms pass, or a touch elsewhere ──> Idle (tap action, if any)
+//! Pending (second tap) ── lifts quickly ──> Idle (double tap)
+//!                      └─ moves, rests, 2nd finger, click ──> Passthrough
 //! Spent ── lifts ──> Idle;  2nd finger, click, palm ──> Passthrough
 //! Passthrough ── all fingers lifted ──> Idle
 //! ```
@@ -57,6 +59,8 @@ pub struct Touch {
 pub enum Target {
     Zone(usize),
     Corner(usize),
+    /// The second touch of a double tap in this corner.
+    SecondTap(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -374,6 +378,11 @@ impl Gesture {
         match self.phase {
             Phase::TapWait { until, .. } => Some(until),
             Phase::Pending {
+                target: Target::SecondTap(_),
+                t0,
+                ..
+            } => Some(t0 + TAP_MAX_MS + 1),
+            Phase::Pending {
                 target: Target::Corner(c),
                 t0,
                 ..
@@ -447,6 +456,7 @@ impl Gesture {
             Target::Corner(corner) if !self.corners[corner].has_hold && age > TAP_MAX_MS => {
                 Phase::Passthrough
             }
+            Target::SecondTap(_) if age > TAP_MAX_MS => Phase::Passthrough,
             Target::Zone(_) if swiping_in && age > SWIPE_IN_MS => Phase::Passthrough,
             Target::Zone(zone)
                 if !swiping_in && !moved && self.zones[zone].has_hold && age >= HOLD_MS =>
@@ -468,11 +478,16 @@ impl Gesture {
             Phase::TapWait { .. } if touches.is_empty() => self.phase,
             Phase::TapWait { corner, .. } => match touches {
                 [t] if !button && !t.palm && self.corner_at(t.x, t.y) == Some(corner) => {
-                    out.effects.push(Effect::CornerDoubleTap { corner });
                     out.hidden = Some(t.slot);
-                    Phase::Spent {
+                    Phase::Pending {
                         slot: t.slot,
                         id: t.id,
+                        target: Target::SecondTap(corner),
+                        x0: t.x,
+                        y0: t.y,
+                        t0: now_ms,
+                        swiping_in: false,
+                        moved: false,
                     }
                 }
                 _ => {
@@ -505,6 +520,27 @@ impl Gesture {
                     } else {
                         Effect::Tap { slot }
                     });
+                    Phase::Idle
+                }
+                Err(phase) => phase,
+                Ok(t) if (t.x - x0).hypot(t.y - y0) >= self.threshold => Phase::Passthrough,
+                Ok(_) => {
+                    out.hidden = Some(slot);
+                    self.phase
+                }
+            },
+            Phase::Pending {
+                slot,
+                id,
+                target: Target::SecondTap(corner),
+                x0,
+                y0,
+                t0,
+                ..
+            } => match self.own_touch(touches, slot, id, button) {
+                // Fired on the lift, like a tap: a finger that stays or moves is the pointer's.
+                Err(Phase::Idle) if now_ms.saturating_sub(t0) <= TAP_MAX_MS => {
+                    out.effects.push(Effect::CornerDoubleTap { corner });
                     Phase::Idle
                 }
                 Err(phase) => phase,
@@ -1148,10 +1184,38 @@ cmd_down = "left"
         assert!(out.effects.is_empty(), "the single tap waits");
         assert_eq!(g.deadline(), Some(80 + DOUBLE_TAP_MS));
         let out = g.frame(&[t(96.0, 4.0)], false, 200);
+        assert!(out.effects.is_empty(), "fires on the lift");
+        assert_eq!(out.hidden, Some(0), "the second finger is held back");
+        let out = g.frame(&[], false, 260);
         assert_eq!(out.effects, vec![Effect::CornerDoubleTap { corner: 0 }]);
-        assert_eq!(out.hidden, Some(0), "the second finger stays hidden");
-        assert!(g.frame(&[], false, 260).effects.is_empty());
         assert_eq!(g.phase(), Phase::Idle);
+    }
+
+    #[test]
+    fn a_second_touch_that_moves_or_rests_goes_to_the_pointer() {
+        let mut g = double_tap_corner();
+        g.frame(&[t(95.0, 5.0)], false, 0);
+        g.frame(&[], false, 80);
+        g.frame(&[t(95.0, 5.0)], false, 150);
+        let out = g.frame(&[t(80.0, 20.0)], false, 170);
+        assert_eq!(
+            (out.hidden, g.phase()),
+            (None, Phase::Passthrough),
+            "tap then drag"
+        );
+        assert!(g.frame(&[], false, 300).effects.is_empty());
+
+        g.frame(&[t(95.0, 5.0)], false, 1000);
+        g.frame(&[], false, 1080);
+        g.frame(&[t(95.0, 5.0)], false, 1150);
+        assert_eq!(g.deadline(), Some(1150 + TAP_MAX_MS + 1));
+        let out = g.tick(1150 + TAP_MAX_MS + 1);
+        assert_eq!(
+            (out.hidden, g.phase()),
+            (None, Phase::Passthrough),
+            "resting"
+        );
+        assert!(g.frame(&[], false, 1600).effects.is_empty());
     }
 
     #[test]
