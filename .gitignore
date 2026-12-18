@@ -8,3 +8,6 @@ design-lab/
 /pkg/aur/pkg/
 /pkg/aur/touchrail/
 /pkg/aur/*.pkg.tar.*
+
+# pkg/deb/build-deb.sh output
+/touchrail_*.deb

@@ -90,8 +90,10 @@ daemon via the pid in the lock file. Visual rules for that page: `docs/config-ui
   `rsvg-convert` and `ffmpeg`); see `docs/demo/README.md`.
 - `design-lab/`, `.shots/`, `.superpowers/` are scratch design material (gitignored).
 - `dist/` holds the udev rule, systemd user service and uinput modules-load file; the AUR
-  `PKGBUILD`, the README install steps and the release archives all use it.
+  `PKGBUILD`, `pkg/deb/build-deb.sh`, the README install steps and the release archives
+  all use it.
 - Releasing: bump `version` in `Cargo.toml`, move `## [Unreleased]` to `## [X.Y.Z]` in
   `CHANGELOG.md`, push tag `vX.Y.Z`. `.github/workflows/release.yml` checks the tag
-  against `Cargo.toml`, builds static musl binaries (x86_64, aarch64), and publishes them
-  with `dist/` and the CHANGELOG section as notes.
+  against `Cargo.toml`, builds static musl binaries (x86_64, aarch64) and `.deb` packages, and
+  publishes them with `dist/` and the CHANGELOG section as notes. Then `cargo publish`
+  from the tag (crates.io).
