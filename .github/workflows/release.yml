@@ -24,7 +24,7 @@ jobs:
     env:
       TARGET: ${{ matrix.arch }}-unknown-linux-musl
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ env.TARGET }}
@@ -45,7 +45,7 @@ jobs:
           sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
           pkg/deb/build-deb.sh "target/$TARGET/release/touchrail" ${{ matrix.arch }}
           for deb in touchrail_*.deb; do sha256sum "$deb" > "$deb.sha256"; done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.arch }}
           path: |
@@ -58,8 +58,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           merge-multiple: true
       - name: Release notes from CHANGELOG.md
