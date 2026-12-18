@@ -8,6 +8,7 @@ mod engine;
 mod exec;
 mod focus;
 mod gesture;
+mod live;
 mod mirror;
 mod record;
 mod ui;

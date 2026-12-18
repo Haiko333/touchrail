@@ -16,12 +16,21 @@ threshold_percent = 3.0
 # so clicking in a corner and resting a palm there keep working.
 dead_corner_percent = 10.0
 
+# Let every finger through rails and corners while the focused window is fullscreen
+# (games, videos). Hyprland and Sway only.
+# pause_in_fullscreen = true
+
+# Fingers landing on a rail or corner this soon after a key (ms) go to the pointer.
+# Needs read access to the keyboards: see README, "Ignore rails while typing". 0: off.
+# ignore_after_typing_ms = 500
+
 # One [[zone]] per rail:
 #   edge                  "left" | "right" | "top" | "bottom"
 #   app                   only while this app has the focus, e.g. "mpv" (Hyprland,
 #                         Sway, niri); it then replaces the rail for every app there
 #   action                what sliding does, built in and working on any desktop:
 #                         "volume" | "brightness" | "keyboard_backlight" | "track"
+#                         | "seek" (5 s per step in the playing track or video)
 #                         | "workspace" (Hyprland, Sway, niri, KDE, GNOME)
 #   cmd_up / cmd_down     or your own commands instead of action (up on left/right
 #                         edges, right on top/bottom edges)
@@ -73,8 +82,10 @@ action = "brightness"
 # tap = "play_pause"
 
 # A tap in a corner (dead_corner_percent wide) runs `tap`, a finger resting 0.6 s runs
-# `hold` (set one or both). Corners without an entry stay ordinary touches.
+# `hold`, two taps in a row run `double_tap` (set any of them; with a double tap, a
+# single tap waits 0.25 s). Corners without an entry stay ordinary touches.
 # [[corner]]
 # position = "top-left"     # top-left | top-right | bottom-left | bottom-right
 # tap = "play_pause"
 # hold = "caps_lock"
+# double_tap = "next_track"

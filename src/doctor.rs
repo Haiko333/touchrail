@@ -13,6 +13,7 @@ const INPUT_PROP_POINTER: usize = 0;
 const ABS_MT_POSITION_X: usize = 0x35;
 const RULE_DIRS: [&str; 2] = ["/etc/udev/rules.d", "/usr/lib/udev/rules.d"];
 const RULE_FILE: &str = "71-touchrail.rules";
+const KEYBOARD_RULE_FILE: &str = "72-touchrail-keyboards.rules";
 
 /// Whether `bit` is set in a sysfs bitmap: hex words, most significant first, each the
 /// size of a C long.
@@ -160,6 +161,19 @@ pub fn doctor(path: &Path, running: bool) -> Result<(), String> {
         None => r.warn(format!(
             "{RULE_FILE} not installed: access must come from another rule or the input group"
         )),
+    }
+
+    match cfg.as_ref().map(|c| c.ignore_after_typing_ms) {
+        Some(0) | None => {}
+        Some(ms) => match device::keyboards().len() {
+            0 => r.warn(format!(
+                "no keyboard is readable: rails also take fingers while typing (optional \
+                 rule {KEYBOARD_RULE_FILE}, see README, Ignore rails while typing)"
+            )),
+            n => r.ok(format!(
+                "{n} keyboard(s) readable: rails ignore fingers for {ms} ms after a key"
+            )),
+        },
     }
 
     println!("touchpad");

@@ -2,18 +2,23 @@
 //!
 //! ```text
 //! Idle ── one finger lands on a rail or an active corner ──> Pending (hidden)
-//!      └─ any other contact ─────────────────────────────> Passthrough
+//!      └─ any other contact, or a key typed just before ──> Passthrough
 //! Pending (rail) ── moves along the edge ≥ threshold ──> Active (first slider step)
 //!                ├─ fast inward move ≥ 20% within 250 ms ──> Spent (swipe_in)
 //!                ├─ still for 600 ms ──> Spent (hold)
 //!                ├─ 2nd finger, click, palm, sideways or slow inward ──> Passthrough
 //!                └─ lifts quickly ──> Idle (tap action, or replayed as a tap)
 //! Pending (corner) ── lifts quickly ──> Idle (tap action, or replayed as a tap)
+//!                  ├─ lifts quickly, if it has a double tap ──> TapWait
 //!                  ├─ still for 600 ms, if it has a hold action ──> Spent (hold)
 //!                  └─ moves, rests, 2nd finger, click ──> Passthrough
 //! Active ── slider: every step_distance ──> up / down;  swipe: once ──> up / down
 //!        ├─ 2nd finger, click, palm ──> Passthrough
 //!        └─ lifts ──> Idle
+//! TapWait ── lands in the same corner within 250 ms ──> Pending (second tap)
+//!         └─ 250 ms pass, or a touch elsewhere ──> Idle (tap action, if any)
+//! Pending (second tap) ── lifts quickly ──> Idle (double tap)
+//!                      └─ moves, rests, 2nd finger, click ──> Passthrough
 //! Spent ── lifts ──> Idle;  2nd finger, click, palm ──> Passthrough
 //! Passthrough ── all fingers lifted ──> Idle
 //! ```
@@ -32,6 +37,8 @@ pub const HOLD_MS: u64 = 600;
 /// An inward swipe must cross this much of the pad, within SWIPE_IN_MS of landing.
 pub const SWIPE_IN_PERCENT: f64 = 20.0;
 pub const SWIPE_IN_MS: u64 = 250;
+/// Longest pause between the two taps of a double tap.
+pub const DOUBLE_TAP_MS: u64 = 250;
 /// Speed (percent of the pad per second) above which acceleration adds steps.
 const ACCEL_FROM: f64 = 50.0;
 /// Acceleration never multiplies the travel by more than 1 + 3 × acceleration.
@@ -52,6 +59,8 @@ pub struct Touch {
 pub enum Target {
     Zone(usize),
     Corner(usize),
+    /// The second touch of a double tap in this corner.
+    SecondTap(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,6 +90,12 @@ pub enum Phase {
     Spent {
         slot: usize,
         id: i32,
+    },
+    /// A corner with a double tap was tapped once: no finger on the pad, waiting until
+    /// `until` for the second tap.
+    TapWait {
+        corner: usize,
+        until: u64,
     },
     Passthrough,
 }
@@ -125,6 +140,9 @@ pub enum Effect {
     CornerTap {
         corner: usize,
     },
+    CornerDoubleTap {
+        corner: usize,
+    },
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -165,6 +183,7 @@ struct CornerArea {
     position: Position,
     has_tap: bool,
     has_hold: bool,
+    has_double_tap: bool,
 }
 
 pub struct Gesture {
@@ -175,6 +194,14 @@ pub struct Gesture {
     phase: Phase,
     /// Lowercased app with the focus when the current touch landed.
     focused: Option<String>,
+    /// Rails and corners pass while the focused window is fullscreen.
+    pause_in_fullscreen: bool,
+    /// The focused window was fullscreen when the current touch landed.
+    fullscreen: bool,
+    /// Rails and corners ignore fingers landing this long after a key (0: never).
+    typing_ms: u64,
+    /// When the last key was typed.
+    typed_at: Option<u64>,
 }
 
 /// Touches of the real device, in percent of the axis ranges `(min, max)`.
@@ -265,13 +292,29 @@ impl Gesture {
                     position: c.position,
                     has_tap: c.tap().is_some(),
                     has_hold: c.hold().is_some(),
+                    has_double_tap: c.double_tap().is_some(),
                 })
                 .collect(),
             corner_size: cfg.dead_corner_percent,
             threshold: cfg.threshold_percent,
             phase: Phase::Idle,
             focused: None,
+            pause_in_fullscreen: cfg.pause_in_fullscreen,
+            fullscreen: false,
+            typing_ms: cfg.ignore_after_typing_ms,
+            typed_at: None,
         }
+    }
+
+    /// A key was typed: fingers landing soon after are palms or thumbs, and pass. Each key
+    /// starts the delay again, so the pauses between keys are covered while typing.
+    pub fn typed(&mut self, now_ms: u64) {
+        self.typed_at = Some(now_ms);
+    }
+
+    fn typing(&self, now_ms: u64) -> bool {
+        self.typed_at
+            .is_some_and(|at| self.typing_ms > 0 && now_ms.saturating_sub(at) < self.typing_ms)
     }
 
     pub fn phase(&self) -> Phase {
@@ -296,19 +339,26 @@ impl Gesture {
             .or_else(|| find(None))
     }
 
-    /// A finger is landing on a rail meant for one app: the caller must say which app has
-    /// the focus, with [`Gesture::set_focused`], before passing the frame.
+    /// A finger is landing on a rail meant for one app, or on any rail or corner when
+    /// they pause in fullscreen: the caller must say which window has the focus, with
+    /// [`Gesture::set_focused`] and [`Gesture::set_fullscreen`], before passing the frame.
     pub fn wants_focus(&self, touches: &[Touch]) -> bool {
         let [t] = touches else { return false };
-        self.phase == Phase::Idle
-            && self
-                .zones
+        let on = |any_app: bool| {
+            self.zones
                 .iter()
-                .any(|z| z.app.is_some() && z.contains(t.x, t.y))
+                .any(|z| (any_app || z.app.is_some()) && z.contains(t.x, t.y))
+        };
+        let pausing = self.pause_in_fullscreen && (on(true) || self.corner_at(t.x, t.y).is_some());
+        matches!(self.phase, Phase::Idle | Phase::TapWait { .. }) && (on(false) || pausing)
     }
 
     pub fn set_focused(&mut self, app: Option<&str>) {
         self.focused = app.map(str::to_lowercase);
+    }
+
+    pub fn set_fullscreen(&mut self, fullscreen: bool) {
+        self.fullscreen = fullscreen;
     }
 
     /// The configured corner under (x, y). Corners are dead_corner_percent of each axis.
@@ -326,6 +376,12 @@ impl Gesture {
     /// When [`Gesture::tick`] must run if no event comes before: a still finger sends none.
     pub fn deadline(&self) -> Option<u64> {
         match self.phase {
+            Phase::TapWait { until, .. } => Some(until),
+            Phase::Pending {
+                target: Target::SecondTap(_),
+                t0,
+                ..
+            } => Some(t0 + TAP_MAX_MS + 1),
             Phase::Pending {
                 target: Target::Corner(c),
                 t0,
@@ -359,12 +415,26 @@ impl Gesture {
             Phase::Pending { slot, .. }
             | Phase::Active { slot, .. }
             | Phase::Spent { slot, .. } => Some(slot),
-            Phase::Idle | Phase::Passthrough => None,
+            Phase::Idle | Phase::Passthrough | Phase::TapWait { .. } => None,
         };
         out
     }
 
+    /// A single tap in a corner that also has a double tap, once no second tap came.
+    fn single_tap(&self, corner: usize, out: &mut Output) {
+        if self.corners[corner].has_tap {
+            out.effects.push(Effect::CornerTap { corner });
+        }
+    }
+
     fn expire(&mut self, now_ms: u64, out: &mut Output) {
+        if let Phase::TapWait { corner, until } = self.phase {
+            if now_ms >= until {
+                self.single_tap(corner, out);
+                self.phase = Phase::Idle;
+            }
+            return;
+        }
         let Phase::Pending {
             slot,
             id,
@@ -386,6 +456,7 @@ impl Gesture {
             Target::Corner(corner) if !self.corners[corner].has_hold && age > TAP_MAX_MS => {
                 Phase::Passthrough
             }
+            Target::SecondTap(_) if age > TAP_MAX_MS => Phase::Passthrough,
             Target::Zone(_) if swiping_in && age > SWIPE_IN_MS => Phase::Passthrough,
             Target::Zone(zone)
                 if !swiping_in && !moved && self.zones[zone].has_hold && age >= HOLD_MS =>
@@ -404,6 +475,26 @@ impl Gesture {
             Phase::Idle | Phase::Passthrough if touches.is_empty() => Phase::Idle,
             Phase::Passthrough => Phase::Passthrough,
             Phase::Idle => self.land(touches, button, now_ms, &mut out),
+            Phase::TapWait { .. } if touches.is_empty() => self.phase,
+            Phase::TapWait { corner, .. } => match touches {
+                [t] if !button && !t.palm && self.corner_at(t.x, t.y) == Some(corner) => {
+                    out.hidden = Some(t.slot);
+                    Phase::Pending {
+                        slot: t.slot,
+                        id: t.id,
+                        target: Target::SecondTap(corner),
+                        x0: t.x,
+                        y0: t.y,
+                        t0: now_ms,
+                        swiping_in: false,
+                        moved: false,
+                    }
+                }
+                _ => {
+                    self.single_tap(corner, &mut out);
+                    self.land(touches, button, now_ms, &mut out)
+                }
+            },
             Phase::Pending {
                 slot,
                 id,
@@ -413,6 +504,15 @@ impl Gesture {
                 t0,
                 ..
             } => match self.own_touch(touches, slot, id, button) {
+                Err(Phase::Idle)
+                    if now_ms.saturating_sub(t0) <= TAP_MAX_MS
+                        && self.corners[corner].has_double_tap =>
+                {
+                    Phase::TapWait {
+                        corner,
+                        until: now_ms + DOUBLE_TAP_MS,
+                    }
+                }
                 Err(Phase::Idle) if now_ms.saturating_sub(t0) <= TAP_MAX_MS => {
                     // A corner with only a hold action still clicks on a quick tap.
                     out.effects.push(if self.corners[corner].has_tap {
@@ -420,6 +520,27 @@ impl Gesture {
                     } else {
                         Effect::Tap { slot }
                     });
+                    Phase::Idle
+                }
+                Err(phase) => phase,
+                Ok(t) if (t.x - x0).hypot(t.y - y0) >= self.threshold => Phase::Passthrough,
+                Ok(_) => {
+                    out.hidden = Some(slot);
+                    self.phase
+                }
+            },
+            Phase::Pending {
+                slot,
+                id,
+                target: Target::SecondTap(corner),
+                x0,
+                y0,
+                t0,
+                ..
+            } => match self.own_touch(touches, slot, id, button) {
+                // Fired on the lift, like a tap: a finger that stays or moves is the pointer's.
+                Err(Phase::Idle) if now_ms.saturating_sub(t0) <= TAP_MAX_MS => {
+                    out.effects.push(Effect::CornerDoubleTap { corner });
                     Phase::Idle
                 }
                 Err(phase) => phase,
@@ -502,7 +623,8 @@ impl Gesture {
         let [t] = touches else {
             return Phase::Passthrough;
         };
-        if button || t.palm {
+        let paused = self.pause_in_fullscreen && self.fullscreen;
+        if button || t.palm || paused || self.typing(now_ms) {
             return Phase::Passthrough;
         }
         let target = match (self.corner_at(t.x, t.y), self.zone_at(t.x, t.y)) {
@@ -666,6 +788,31 @@ cmd_down = "left"
             y,
             palm: false,
         }
+    }
+
+    #[test]
+    fn a_finger_landing_on_a_rail_while_typing_goes_to_the_pointer() {
+        let mut g = gesture();
+        g.typed(1000);
+        g.typed(1400);
+        // 450 ms after the last key: still typing, though 850 ms after the first.
+        assert_eq!(g.frame(&[t(2.0, 50.0)], false, 1850).hidden, None);
+        assert_eq!(g.phase(), Phase::Passthrough);
+        g.frame(&[], false, 1860);
+        let out = g.frame(&[t(2.0, 50.0)], false, 1900);
+        assert_eq!(
+            out.hidden,
+            Some(0),
+            "500 ms after the last key, rails work again"
+        );
+    }
+
+    #[test]
+    fn typing_is_ignored_when_the_delay_is_zero() {
+        let cfg = format!("ignore_after_typing_ms = 0\n{CFG}");
+        let mut g = Gesture::new(&Config::parse(&cfg).unwrap());
+        g.typed(1000);
+        assert_eq!(g.frame(&[t(2.0, 50.0)], false, 1001).hidden, Some(0));
     }
 
     fn steps(out: &Output) -> Vec<bool> {
@@ -997,6 +1144,96 @@ cmd_down = "left"
         let mut g = rail("");
         g.frame(&[t(2.0, 50.0)], false, 0);
         assert_eq!(g.frame(&[t(10.0, 50.0)], false, 60).hidden, None);
+    }
+
+    #[test]
+    fn rails_and_corners_pass_while_a_window_is_fullscreen_when_asked() {
+        let cfg = format!(
+            "pause_in_fullscreen = true\n{CFG}[[corner]]\nposition = \"top-right\"\ncmd_tap = \"c\"\n"
+        );
+        let mut g = Gesture::new(&Config::parse(&cfg).unwrap());
+        assert!(g.wants_focus(&[t(2.0, 50.0)]), "any rail asks");
+        assert!(g.wants_focus(&[t(95.0, 5.0)]), "and any corner");
+        assert!(!g.wants_focus(&[t(50.0, 50.0)]), "the middle does not");
+        g.set_fullscreen(true);
+        assert_eq!(g.frame(&[t(2.0, 50.0)], false, 0).hidden, None);
+        assert_eq!(g.phase(), Phase::Passthrough);
+        g.frame(&[], false, 50);
+        g.set_fullscreen(false);
+        assert_eq!(g.frame(&[t(2.0, 50.0)], false, 100).hidden, Some(0));
+
+        // Without the setting, fullscreen changes nothing and is not even asked.
+        let mut g = gesture();
+        assert!(!g.wants_focus(&[t(2.0, 50.0)]));
+        g.set_fullscreen(true);
+        assert_eq!(g.frame(&[t(2.0, 50.0)], false, 0).hidden, Some(0));
+    }
+
+    fn double_tap_corner() -> Gesture {
+        let cfg = format!(
+            "{CFG}[[corner]]\nposition = \"top-right\"\ncmd_tap = \"one\"\ncmd_double_tap = \"two\"\n"
+        );
+        Gesture::new(&Config::parse(&cfg).unwrap())
+    }
+
+    #[test]
+    fn two_quick_taps_in_a_corner_run_its_double_tap_only() {
+        let mut g = double_tap_corner();
+        g.frame(&[t(95.0, 5.0)], false, 0);
+        let out = g.frame(&[], false, 80);
+        assert!(out.effects.is_empty(), "the single tap waits");
+        assert_eq!(g.deadline(), Some(80 + DOUBLE_TAP_MS));
+        let out = g.frame(&[t(96.0, 4.0)], false, 200);
+        assert!(out.effects.is_empty(), "fires on the lift");
+        assert_eq!(out.hidden, Some(0), "the second finger is held back");
+        let out = g.frame(&[], false, 260);
+        assert_eq!(out.effects, vec![Effect::CornerDoubleTap { corner: 0 }]);
+        assert_eq!(g.phase(), Phase::Idle);
+    }
+
+    #[test]
+    fn a_second_touch_that_moves_or_rests_goes_to_the_pointer() {
+        let mut g = double_tap_corner();
+        g.frame(&[t(95.0, 5.0)], false, 0);
+        g.frame(&[], false, 80);
+        g.frame(&[t(95.0, 5.0)], false, 150);
+        let out = g.frame(&[t(80.0, 20.0)], false, 170);
+        assert_eq!(
+            (out.hidden, g.phase()),
+            (None, Phase::Passthrough),
+            "tap then drag"
+        );
+        assert!(g.frame(&[], false, 300).effects.is_empty());
+
+        g.frame(&[t(95.0, 5.0)], false, 1000);
+        g.frame(&[], false, 1080);
+        g.frame(&[t(95.0, 5.0)], false, 1150);
+        assert_eq!(g.deadline(), Some(1150 + TAP_MAX_MS + 1));
+        let out = g.tick(1150 + TAP_MAX_MS + 1);
+        assert_eq!(
+            (out.hidden, g.phase()),
+            (None, Phase::Passthrough),
+            "resting"
+        );
+        assert!(g.frame(&[], false, 1600).effects.is_empty());
+    }
+
+    #[test]
+    fn a_lone_tap_in_a_double_tap_corner_runs_its_tap_after_the_wait() {
+        let mut g = double_tap_corner();
+        g.frame(&[t(95.0, 5.0)], false, 0);
+        g.frame(&[], false, 80);
+        assert!(g.tick(80 + DOUBLE_TAP_MS - 1).effects.is_empty());
+        let out = g.tick(80 + DOUBLE_TAP_MS);
+        assert_eq!(out.effects, vec![Effect::CornerTap { corner: 0 }]);
+        assert_eq!(g.phase(), Phase::Idle);
+
+        // A touch elsewhere ends the wait at once: the tap runs, the touch is handled.
+        g.frame(&[t(95.0, 5.0)], false, 1000);
+        g.frame(&[], false, 1080);
+        let out = g.frame(&[t(2.0, 50.0)], false, 1150);
+        assert_eq!(out.effects, vec![Effect::CornerTap { corner: 0 }]);
+        assert_eq!(out.hidden, Some(0), "the rail takes the new finger");
     }
 
     #[test]

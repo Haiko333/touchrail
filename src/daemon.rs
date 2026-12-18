@@ -8,7 +8,10 @@ use crate::engine::{Engine, Reaction};
 use crate::exec::{self, Exec, Plan};
 use crate::focus;
 use crate::gesture::{self, Effect, Phase, Target};
+use crate::live::Live;
 use crate::mirror::Fed;
+use evdev::EventType;
+use evdev::raw_stream::RawDevice;
 use evdev::uinput::VirtualDevice;
 use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
@@ -21,6 +24,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 const RETRY_MIN: Duration = Duration::from_millis(500);
 const RETRY_MAX: Duration = Duration::from_secs(5);
+const KEYBOARD_RESCAN: Duration = Duration::from_secs(10);
 
 enum Exit {
     /// SIGTERM or SIGINT: quit.
@@ -72,6 +76,11 @@ impl Setup {
         if cfg.zones.iter().any(|z| z.app.is_some()) && !focus::knows_focus(env.desktop) {
             eprintln!(
                 "touchrail: rails with `app` only work on Hyprland, Sway and niri: here they never apply"
+            );
+        }
+        if cfg.pause_in_fullscreen && !focus::knows_fullscreen(env.desktop) {
+            eprintln!(
+                "touchrail: pause_in_fullscreen only works on Hyprland and Sway: here rails stay on"
             );
         }
         for (what, e) in plan.describe(&cfg) {
@@ -128,9 +137,18 @@ pub fn run(path: &Path, cfg: Config, debug: bool) -> Result<(), String> {
     actions.prepare(&setup.plan);
     let mut retry = RETRY_MIN;
     let mut last_error = String::new();
+    let mut live = Live::bind();
     loop {
         let result = match device::find(setup.cfg.device.as_deref()) {
-            Ok(Some(pad)) => serve(pad, path, &mut setup, &signals, &mut actions, debug),
+            Ok(Some(pad)) => serve(
+                pad,
+                path,
+                &mut setup,
+                &signals,
+                &mut actions,
+                &mut live,
+                debug,
+            ),
             Ok(None) => Err("no touchpad found (try `touchrail doctor`)".into()),
             Err(e) => Err(format!("cannot open the touchpad: {e}")),
         };
@@ -178,6 +196,11 @@ pub fn run(path: &Path, cfg: Config, debug: bool) -> Result<(), String> {
 
 struct Session {
     pad: Pad,
+    /// Read, never grabbed, to ignore rails while typing.
+    keyboards: Vec<RawDevice>,
+    /// How many keyboards were found; fewer now means one went away (asleep, unplugged).
+    keyboards_found: usize,
+    keyboards_scanned: Instant,
     virt: VirtualDevice,
     engine: Engine,
     start: SystemTime,
@@ -190,6 +213,7 @@ fn serve(
     setup: &mut Setup,
     signals: &SignalFd,
     actions: &mut Actions,
+    live: &mut Live,
     debug: bool,
 ) -> Result<Exit, String> {
     let name = format!("{} ({})", pad.name, pad.path.display());
@@ -206,11 +230,15 @@ fn serve(
     );
     let mut s = Session {
         engine: Engine::new(&setup.cfg, pad.slots, pad.key_codes(), pad.x, pad.y),
+        keyboards: Vec::new(),
+        keyboards_found: 0,
+        keyboards_scanned: Instant::now(),
         pad,
         virt,
         start: SystemTime::now(),
         debug,
     };
+    s.open_keyboards(&setup.cfg);
     if let Err(Some(e)) = s.resync() {
         return Err(s.fail(&name, e));
     }
@@ -218,25 +246,46 @@ fn serve(
     loop {
         actions.pump(&setup.plan);
         // A still finger sends no events: wake up for the gesture's next timeout.
-        let timeout = match s.engine.gesture.deadline() {
+        let next = [s.engine.gesture.deadline(), live.deadline()]
+            .into_iter()
+            .flatten()
+            .min();
+        let timeout = match next {
             Some(at) => {
                 let left = at.saturating_sub(s.now());
                 PollTimeout::try_from(Duration::from_millis(left)).unwrap_or(PollTimeout::MAX)
             }
             None => PollTimeout::NONE,
         };
-        let (sig_ready, pad_ready) = {
-            let mut fds = [
+        let (sig_ready, pad_ready, keys_ready, live_ready) = {
+            let mut fds = vec![
                 PollFd::new(signals.as_fd(), PollFlags::POLLIN),
                 PollFd::new(s.pad.dev.as_fd(), PollFlags::POLLIN),
             ];
+            let live_at = live.fd().map(|fd| {
+                fds.push(PollFd::new(fd, PollFlags::POLLIN));
+                fds.len() - 1
+            });
+            let keys_from = fds.len();
+            fds.extend(
+                s.keyboards
+                    .iter()
+                    .map(|k| PollFd::new(k.as_fd(), PollFlags::POLLIN)),
+            );
             match poll(&mut fds, timeout) {
                 Ok(_) | Err(Errno::EINTR) => {}
                 Err(e) => return Err(format!("poll: {e}")),
             }
             let ready = |fd: &PollFd| fd.revents().is_some_and(|r| !r.is_empty());
-            (ready(&fds[0]), ready(&fds[1]))
+            let keys: Vec<bool> = fds[keys_from..].iter().map(ready).collect();
+            let live_ready = live_at.is_some_and(|i| ready(&fds[i]));
+            (ready(&fds[0]), ready(&fds[1]), keys, live_ready)
         };
+        s.read_keyboards(&keys_ready);
+        s.rescan_keyboards();
+        if live_ready {
+            live.accept();
+        }
         if sig_ready {
             let sig = drain(signals);
             if sig.quit {
@@ -251,6 +300,8 @@ fn serve(
                         return Ok(Exit::Reconnect);
                     }
                     Reload::Done => {
+                        // Also picks up keyboards plugged in since.
+                        s.open_keyboards(&setup.cfg);
                         let evs = s.engine.reconfigure(&setup.cfg);
                         s.emit(&evs).map_err(|e| s.fail(&name, e))?;
                     }
@@ -265,6 +316,7 @@ fn serve(
                     return Err(s.fail(&name, e));
                 }
             }
+            live.publish(&s.engine, now);
             continue;
         }
         let fetched = s.pad.dev.fetch_events().map(|evs| evs.collect::<Vec<_>>());
@@ -292,6 +344,7 @@ fn serve(
                 Err(Some(e)) => return Err(s.fail(&name, e)),
             }
         }
+        live.publish(&s.engine, s.now());
     }
 }
 
@@ -322,21 +375,87 @@ impl Session {
 
     /// Milliseconds since the session started, on the clock the events use.
     fn now(&self) -> u64 {
-        SystemTime::now()
-            .duration_since(self.start)
+        self.ms(SystemTime::now())
+    }
+
+    fn ms(&self, at: SystemTime) -> u64 {
+        at.duration_since(self.start)
             .unwrap_or_default()
             .as_millis() as u64
     }
 
+    /// The keyboards to watch, when the config ignores rails while typing.
+    // shortcut: a keyboard plugged in for the first time counts from the next reload or
+    // reconnection; watch udev for new devices if that turns out to matter.
+    fn open_keyboards(&mut self, cfg: &Config) {
+        self.keyboards = if cfg.ignore_after_typing_ms == 0 {
+            Vec::new()
+        } else {
+            device::keyboards()
+        };
+        if cfg.ignore_after_typing_ms > 0 && self.keyboards.is_empty() {
+            eprintln!(
+                "touchrail: no keyboard is readable, so rails also take fingers while typing \
+                 (see `touchrail doctor`)"
+            );
+        }
+        self.keyboards_found = self.keyboards.len();
+        self.keyboards_scanned = Instant::now();
+    }
+
+    /// A keyboard that went away (Bluetooth asleep, dock unplugged) comes back on a new
+    /// device node: look again, at most every KEYBOARD_RESCAN, until all are back.
+    fn rescan_keyboards(&mut self) {
+        if self.keyboards.len() < self.keyboards_found
+            && self.keyboards_scanned.elapsed() >= KEYBOARD_RESCAN
+        {
+            self.keyboards = device::keyboards();
+            self.keyboards_scanned = Instant::now();
+        }
+    }
+
+    /// Note the keys typed on the keyboards that have events; drop the ones unplugged.
+    fn read_keyboards(&mut self, ready: &[bool]) {
+        let mut gone = Vec::new();
+        for (i, kb) in self.keyboards.iter_mut().enumerate() {
+            if !ready.get(i).copied().unwrap_or(false) {
+                continue;
+            }
+            let events = match kb.fetch_events() {
+                Ok(events) => events,
+                Err(e) if e.raw_os_error() == Some(Errno::ENODEV as i32) => {
+                    gone.push(i);
+                    continue;
+                }
+                // Anything else is passing: read it again next time.
+                Err(_) => continue,
+            };
+            let typed = events
+                .filter(|ev| {
+                    ev.event_type() == EventType::KEY
+                        && ev.value() != 0
+                        && device::is_typing(ev.code())
+                })
+                .last();
+            if let Some(ev) = typed {
+                let at = ev
+                    .timestamp()
+                    .duration_since(self.start)
+                    .unwrap_or_default();
+                self.engine.typed(at.as_millis() as u64);
+            }
+        }
+        for i in gone.into_iter().rev() {
+            self.keyboards.remove(i);
+        }
+    }
+
     fn frame(&mut self, setup: &Setup, actions: &mut Actions, at: SystemTime) -> Step {
         // Event time, not processing time: frames read in one batch keep their spacing.
-        let now = at
-            .duration_since(self.start)
-            .unwrap_or_default()
-            .as_millis() as u64;
+        let now = self.ms(at);
         let before = self.engine.gesture.phase();
         let desktop = setup.desktop;
-        let r = self.engine.frame(now, || focus::focused_app(desktop));
+        let r = self.engine.frame(now, || focus::focused(desktop));
         self.apply(setup, actions, r, now)?;
         if self.debug {
             let touches = self.engine.touches();
@@ -402,6 +521,7 @@ pub fn frame_line(engine: &Engine, cfg: &Config, now: u64, touches: &[gesture::T
         Phase::Pending { .. } => " pending (hidden)",
         Phase::Active { .. } => " active (hidden)",
         Phase::Spent { .. } => " done (hidden)",
+        Phase::TapWait { .. } => " corner tapped, waiting for a second tap",
         Phase::Passthrough => " passthrough",
     };
     line
@@ -417,6 +537,7 @@ fn once_exec(plan: &Plan, effect: Effect) -> Option<&Exec> {
         Effect::SwipeIn { zone } => plan.zones[zone].swipe_in.as_ref(),
         Effect::CornerTap { corner } => plan.corners.get(corner)?.tap.as_ref(),
         Effect::CornerHold { corner } => plan.corners.get(corner)?.hold.as_ref(),
+        Effect::CornerDoubleTap { corner } => plan.corners.get(corner)?.double_tap.as_ref(),
     }
 }
 
@@ -434,6 +555,7 @@ pub fn effect_line(cfg: &Config, plan: &Plan, effect: Effect) -> String {
         Effect::SwipeIn { zone } => format!("swipe in from {}", edge(zone)),
         Effect::CornerTap { .. } => "corner tap".into(),
         Effect::CornerHold { .. } => "corner hold".into(),
+        Effect::CornerDoubleTap { .. } => "corner double tap".into(),
     };
     let runs = once_exec(plan, effect).map_or("nothing".into(), Exec::describe);
     format!("{what}: {runs}")

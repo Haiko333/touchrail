@@ -83,7 +83,7 @@ fn plan_json(plan: &Plan) -> Value {
             "tap": opt(&z.tap), "hold": opt(&z.hold), "swipe_in": opt(&z.swipe_in),
         })).collect::<Vec<_>>(),
         "corners": plan.corners.iter().map(|c| json!({
-            "tap": opt(&c.tap), "hold": opt(&c.hold),
+            "tap": opt(&c.tap), "hold": opt(&c.hold), "double_tap": opt(&c.double_tap),
         })).collect::<Vec<_>>(),
     })
 }
@@ -157,12 +157,15 @@ fn state(path: &Path, env: &Env) -> Value {
             "desktop": (env.desktop != crate::catalog::Desktop::Other).then(|| env.desktop.name()),
             "boundKeys": env.bound_media_keys(),
             "appRails": crate::focus::knows_focus(env.desktop),
+            "fullscreen": crate::focus::knows_fullscreen(env.desktop),
         },
         "daemon": {
             "running": matches!(crate::lock(), Ok(None)),
             "service": crate::doctor::systemctl("is-active"),
         },
         "touchpad": pad,
+        // Readable keyboards: none means rails cannot be ignored while typing.
+        "keyboards": crate::device::keyboards().len(),
     })
 }
 
@@ -263,6 +266,8 @@ pub fn run(path: &Path) -> Result<(), String> {
     };
 
     let mut env = exec::detect();
+    // The fingers on the pad, followed from the daemon once the page first asks.
+    let mut live: Option<std::sync::Arc<std::sync::Mutex<Option<String>>>> = None;
     let started = Instant::now();
     let mut last_ping: Option<Instant> = None;
     loop {
@@ -318,6 +323,17 @@ pub fn run(path: &Path) -> Result<(), String> {
         last_ping = Some(Instant::now());
         match (method, route) {
             (Method::Get, "/api/state") => json_reply(req, 200, &state(path, &env)),
+            (Method::Get, "/api/live") => {
+                let latest = live.get_or_insert_with(|| {
+                    let latest = std::sync::Arc::default();
+                    crate::live::follow(std::sync::Arc::clone(&latest));
+                    latest
+                });
+                let line = latest.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                // `null` when the daemon is not running: the page then draws no finger.
+                let v = line.and_then(|l| serde_json::from_str::<Value>(&l).ok());
+                json_reply(req, 200, &json!({ "live": v }));
+            }
             (Method::Post, "/api/ping") => respond(req, 204, "text/plain", ""),
             (Method::Post, "/api/check") => match read_config(&mut req) {
                 Ok(cfg) => json_reply(

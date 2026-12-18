@@ -100,6 +100,11 @@ pub struct Corner {
     hold: Option<OnceAction>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cmd_hold: Option<String>,
+    /// Two taps in a row. A single tap then waits a moment, in case a second follows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    double_tap: Option<OnceAction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cmd_double_tap: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -111,6 +116,17 @@ pub struct Config {
     pub threshold_percent: f64,
     #[serde(default = "default_dead_corner")]
     pub dead_corner_percent: f64,
+    /// Rails and corners let every finger through while the focused window is
+    /// fullscreen (games, videos). Hyprland and Sway only.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pause_in_fullscreen: bool,
+    /// Fingers landing on a rail or corner this soon after a key go to the pointer.
+    /// Needs read access to the keyboards; 0 turns it off.
+    #[serde(
+        default = "default_typing_ms",
+        skip_serializing_if = "is_default_typing"
+    )]
+    pub ignore_after_typing_ms: u64,
     #[serde(rename = "zone", default)]
     pub zones: Vec<Zone>,
     #[serde(rename = "corner", default, skip_serializing_if = "Vec::is_empty")]
@@ -199,10 +215,20 @@ impl Corner {
     pub fn hold(&self) -> Option<Once> {
         one_of("hold", self.hold, &self.cmd_hold).ok().flatten()
     }
+
+    pub fn double_tap(&self) -> Option<Once> {
+        one_of("double_tap", self.double_tap, &self.cmd_double_tap)
+            .ok()
+            .flatten()
+    }
 }
 
 fn is_slider(m: &Mode) -> bool {
     *m == Mode::Slider
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -223,6 +249,18 @@ fn default_dead_corner() -> f64 {
     10.0
 }
 
+/// libinput's own delay after a sequence of keys.
+const DEFAULT_TYPING_MS: u64 = 500;
+const MAX_TYPING_MS: u64 = 5000;
+
+fn default_typing_ms() -> u64 {
+    DEFAULT_TYPING_MS
+}
+
+fn is_default_typing(v: &u64) -> bool {
+    *v == DEFAULT_TYPING_MS
+}
+
 impl Config {
     pub fn parse(text: &str) -> Result<Self, String> {
         let config: Config = toml::from_str(text).map_err(|e| e.to_string())?;
@@ -240,6 +278,12 @@ impl Config {
         };
         in_range("threshold_percent", self.threshold_percent, 0.0, 100.0)?;
         in_range("dead_corner_percent", self.dead_corner_percent, 0.0, 49.0)?;
+        if self.ignore_after_typing_ms > MAX_TYPING_MS {
+            return Err(format!(
+                "ignore_after_typing_ms = {} is out of range (0..={MAX_TYPING_MS})",
+                self.ignore_after_typing_ms
+            ));
+        }
         for (i, z) in self.zones.iter().enumerate() {
             in_range(
                 &format!("zone[{i}].width_percent"),
@@ -293,8 +337,12 @@ impl Config {
             let tap = one_of("tap", c.tap, &c.cmd_tap).map_err(|e| format!("corner[{i}]: {e}"))?;
             let hold =
                 one_of("hold", c.hold, &c.cmd_hold).map_err(|e| format!("corner[{i}]: {e}"))?;
-            if tap.is_none() && hold.is_none() {
-                return Err(format!("corner[{i}]: needs a tap or a hold action"));
+            let double = one_of("double_tap", c.double_tap, &c.cmd_double_tap)
+                .map_err(|e| format!("corner[{i}]: {e}"))?;
+            if tap.is_none() && hold.is_none() && double.is_none() {
+                return Err(format!(
+                    "corner[{i}]: needs a tap, a hold or a double_tap action"
+                ));
             }
         }
         Ok(())
@@ -343,6 +391,9 @@ mod tests {
         assert_eq!(c.zones[1].pair(), Pair::Action(PairAction::Brightness));
         assert_eq!(c.device, None);
         assert!(c.corners.is_empty());
+        assert_eq!(c.ignore_after_typing_ms, 500);
+        assert!(Config::parse("ignore_after_typing_ms = 0").is_ok());
+        assert!(Config::parse("ignore_after_typing_ms = 5001").is_err());
     }
 
     #[test]
@@ -419,6 +470,11 @@ mod tests {
             Some(Once::Action(OnceAction::CapsLock))
         );
         assert!(Config::parse("[[corner]]\nposition = \"top-left\"").is_err());
+        let double = "[[corner]]\nposition = \"top-left\"\ncmd_double_tap = \"x\"";
+        assert_eq!(
+            Config::parse(double).unwrap().corners[0].double_tap(),
+            Some(Once::Cmd("x".into()))
+        );
         assert!(Config::parse("[[corner]]\nposition = \"middle\"\ntap = \"mute\"").is_err());
     }
 

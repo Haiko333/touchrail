@@ -3,7 +3,7 @@
 use crate::mirror::{Slot, State};
 use evdev::raw_stream::{self, RawDevice};
 use evdev::uinput::VirtualDevice;
-use evdev::{AbsInfo, AbsoluteAxisCode as Abs, BusType, PropType, UinputAbsSetup};
+use evdev::{AbsInfo, AbsoluteAxisCode as Abs, BusType, KeyCode, PropType, UinputAbsSetup};
 use std::io;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
@@ -19,6 +19,9 @@ pub struct Pad {
     pub y: (i32, i32),
     pub slots: usize,
 }
+
+/// touchrail's own keyboard, which presses media keys: its keys are not typing.
+pub const MEDIA_KEYS_NAME: &str = "touchrail media keys";
 
 fn is_touchpad(dev: &RawDevice) -> bool {
     dev.properties().contains(PropType::POINTER)
@@ -174,5 +177,74 @@ impl Pad {
             .flatten()
             .map(|k| k.0)
             .collect()
+    }
+}
+
+/// Keyboards touchrail can read, to ignore rails while typing. They are read, never
+/// grabbed. Virtual ones count (keyd, kanata and other remappers type through one),
+/// touchrail's own media keys excepted. Keyboards the user cannot open are skipped.
+pub fn keyboards() -> Vec<RawDevice> {
+    raw_stream::enumerate()
+        .map(|(_, dev)| dev)
+        .filter(|dev| {
+            dev.name() != Some(MEDIA_KEYS_NAME)
+                && dev
+                    .supported_keys()
+                    .is_some_and(|k| k.contains(KeyCode::KEY_A) && k.contains(KeyCode::KEY_SPACE))
+        })
+        .collect()
+}
+
+/// Whether a key is typing, as libinput's disable-while-typing sees it: letters, digits,
+/// punctuation, space, enter and the keypad. Modifiers (held for shortcuts with the
+/// pad), function, media and navigation keys are not.
+pub fn is_typing(code: u16) -> bool {
+    let k = KeyCode(code);
+    let modifier = [
+        KeyCode::KEY_LEFTCTRL,
+        KeyCode::KEY_LEFTSHIFT,
+        KeyCode::KEY_RIGHTSHIFT,
+        KeyCode::KEY_LEFTALT,
+    ]
+    .contains(&k);
+    let main = (KeyCode::KEY_ESC.0..=KeyCode::KEY_SPACE.0).contains(&code);
+    let keypad = (KeyCode::KEY_KP7.0..=KeyCode::KEY_KPDOT.0).contains(&code)
+        || [
+            KeyCode::KEY_KPENTER,
+            KeyCode::KEY_KPSLASH,
+            KeyCode::KEY_KPEQUAL,
+            // The `<>` key of ISO keyboards.
+            KeyCode::KEY_102ND,
+        ]
+        .contains(&k);
+    (main || keypad) && !modifier && k != KeyCode::KEY_ESC
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn letters_and_space_are_typing_modifiers_and_media_keys_are_not() {
+        for k in [
+            KeyCode::KEY_A,
+            KeyCode::KEY_SPACE,
+            KeyCode::KEY_ENTER,
+            KeyCode::KEY_KP5,
+        ] {
+            assert!(is_typing(k.0), "{k:?}");
+        }
+        for k in [
+            KeyCode::KEY_LEFTSHIFT,
+            KeyCode::KEY_LEFTCTRL,
+            KeyCode::KEY_LEFTMETA,
+            KeyCode::KEY_RIGHTALT,
+            KeyCode::KEY_ESC,
+            KeyCode::KEY_F5,
+            KeyCode::KEY_VOLUMEUP,
+            KeyCode::BTN_LEFT,
+        ] {
+            assert!(!is_typing(k.0), "{k:?}");
+        }
     }
 }
