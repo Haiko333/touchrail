@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-18
+
 ### Added
 
 - Rails and corners ignore fingers that land while you type
@@ -20,6 +22,8 @@ All notable changes to this project are documented here. The format follows
   which ones a rail holds, to set rails' width and ends by eye.
 - `seek` action: slide to move in the playing video or song, 5 s per step
   (`playerctl position`), on any desktop.
+- `.deb` packages for Debian and Ubuntu (`amd64`, `arm64`) in each release, built by
+  `pkg/deb/build-deb.sh`.
 
 ## [0.5.0] - 2026-12-16
 
@@ -102,7 +106,8 @@ All notable changes to this project are documented here. The format follows
 - systemd user service, udev rule for seat-based access, uinput autoload, and an AUR
   `PKGBUILD` (`touchrail-git`).
 
-[Unreleased]: https://github.com/Haiko333/touchrail/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/Haiko333/touchrail/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/Haiko333/touchrail/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/Haiko333/touchrail/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/Haiko333/touchrail/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/Haiko333/touchrail/compare/v0.2.0...v0.3.0

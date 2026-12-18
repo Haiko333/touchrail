@@ -58,9 +58,22 @@ The package installs the binary, the systemd user service, the udev rule that gi
 you access to the touchpad (see [Permissions](#permissions)) and loads the `uinput`
 module. Nothing else to do.
 
+### Debian, Ubuntu
+
+Each [release](https://github.com/Haiko333/touchrail/releases/latest) has a `.deb` for
+`amd64` and `arm64` (`dpkg --print-architecture`). Download it, then:
+
+```sh
+sudo apt install ./touchrail_*.deb
+systemctl --user enable --now touchrail
+```
+
+Like the Arch package, it installs the binary, the service, the udev rule and the
+`uinput` autoload.
+
 ### Any distribution: prebuilt binary
 
-Ubuntu, Debian, Fedora, openSUSE and the others: each
+Fedora, openSUSE and the others: each
 [release](https://github.com/Haiko333/touchrail/releases/latest) has an archive for
 `x86_64` and `aarch64` with a static binary, which runs whatever your distribution's
 version, and the files it needs. Download the one for your machine (`uname -m`), then:

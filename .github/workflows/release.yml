@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag vX.Y.Z (matching Cargo.toml) to publish static binaries and the dist/ files.
+# Push a tag vX.Y.Z (matching Cargo.toml) to publish static binaries, .deb packages and the dist/ files.
 on:
   push:
     tags: ["v*"]
@@ -43,10 +43,14 @@ jobs:
           cp "target/$TARGET/release/touchrail" dist/* config.example.toml README.md LICENSE "$name/"
           tar czf "$name.tar.gz" "$name"
           sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+          pkg/deb/build-deb.sh "target/$TARGET/release/touchrail" ${{ matrix.arch }}
+          for deb in touchrail_*.deb; do sha256sum "$deb" > "$deb.sha256"; done
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.arch }}
-          path: touchrail-*.tar.gz*
+          path: |
+            touchrail-*.tar.gz*
+            touchrail_*.deb*
 
   release:
     needs: build
@@ -63,15 +67,15 @@ jobs:
           version=${GITHUB_REF_NAME#v}
           awk -v h="## [$version]" 'index($0, h) == 1 {on = 1; next} /^## \[/ {on = 0} on' CHANGELOG.md > notes.md
           test -s notes.md || { echo "no CHANGELOG.md section for $version"; exit 1; }
-          printf '\n**Install:** see the [README](%s#install). The archives hold a static binary for any Linux distribution, the udev rule, the systemd user service and the uinput autoload file.\n' \
+          printf '\n**Install:** see the [README](%s#install). The `.deb` packages are for Debian and Ubuntu. The archives hold a static binary for any Linux distribution, the udev rule, the systemd user service and the uinput autoload file.\n' \
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" >> notes.md
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" touchrail-*.tar.gz* --clobber
+            gh release upload "$GITHUB_REF_NAME" touchrail-*.tar.gz* touchrail_*.deb* --clobber
           else
-            gh release create "$GITHUB_REF_NAME" touchrail-*.tar.gz* \
+            gh release create "$GITHUB_REF_NAME" touchrail-*.tar.gz* touchrail_*.deb* \
               --title "touchrail ${GITHUB_REF_NAME#v}" --notes-file notes.md
           fi
